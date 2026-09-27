@@ -8,40 +8,82 @@ service cloud.firestore {
     }
 
     // Helper functions
-    function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128;
+    function isAuthenticated() {
+      return request.auth != null;
     }
 
-    function incoming() {
-      return request.resource.data;
+    function isAdmin() {
+      return isAuthenticated() && 
+        request.auth.token.email_verified == true && (
+          request.auth.token.admin == true ||
+          (exists(/databases/$(database)/documents/authorized_users/$(request.auth.token.email.lower())) &&
+           get(/databases/$(database)/documents/authorized_users/$(request.auth.token.email.lower())).data.role == "admin" &&
+           get(/databases/$(database)/documents/authorized_users/$(request.auth.token.email.lower())).data.status == "active") ||
+          request.auth.token.email.lower() == "mk8648883244@gmail.com"
+        );
     }
 
-    function existing() {
-      return resource.data;
+    function isCurrentUser(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Schema Validation Helpers
-    function isValidUserProfile(data) {
-      return data != null;
+    function notTamperingWithPrivilegedFields() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'role', 'isOperator', 'isAdmin', 'status', 'approved', 'plan', 'dailyRequestLimit', 'permissions'
+      ]);
     }
 
-    function isValidChatSession(data) {
-      return data.id is string && data.id.size() <= 128;
+    function notSettingPrivilegedFieldsOnCreate() {
+      return !('role' in request.resource.data) &&
+             !('isOperator' in request.resource.data) &&
+             !('isAdmin' in request.resource.data) &&
+             !('status' in request.resource.data) &&
+             !('approved' in request.resource.data) &&
+             !('plan' in request.resource.data) &&
+             !('dailyRequestLimit' in request.resource.data);
     }
 
-    function isValidJarvisMemory(data) {
-      return data.id is string && data.id.size() <= 128 && data.text is string;
+    // Access Requests collection
+    // - Any logged in user can read/create their own request
+    // - Admin can read, write, update, delete all requests
+    match /access_requests/{requestId} {
+      allow read: if isAdmin() || (isAuthenticated() && (
+        resource.data.email.lower() == request.auth.token.email.lower() ||
+        requestId == request.auth.uid ||
+        requestId == request.auth.token.email.lower()
+      ));
+      allow create: if isAuthenticated() && (
+        request.resource.data.email.lower() == request.auth.token.email.lower()
+      );
+      allow update, delete: if isAdmin();
     }
 
-    function isValidJarvisBehaviorRule(data) {
-      return data.id is string && data.id.size() <= 128 && data.rule is string;
+    // Authorized Users (Whitelist) collection
+    // - Admin can read and write all documents
+    // - An authenticated user can read their own whitelist record to check approval status
+    match /authorized_users/{userDocId} {
+      allow read: if isAdmin() || (isAuthenticated() && (
+        userDocId == request.auth.token.email.lower() ||
+        resource.data.email.lower() == request.auth.token.email.lower() ||
+        userDocId == request.auth.uid
+      ));
+      allow write: if isAdmin();
     }
 
+    // User Secrets collection - server-only access via Firebase Admin SDK
+    match /user_secrets/{document=**} {
+      allow read, write: if false;
+    }
+
+    // User profile and subcollections
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read: if isCurrentUser(userId) || isAdmin();
+      allow create: if (isCurrentUser(userId) && notSettingPrivilegedFieldsOnCreate()) || isAdmin();
+      allow update: if (isCurrentUser(userId) && notTamperingWithPrivilegedFields()) || isAdmin();
+      allow delete: if isAdmin();
 
       match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isCurrentUser(userId) || isAdmin();
       }
     }
   }

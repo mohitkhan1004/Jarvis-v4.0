@@ -1,3 +1,5 @@
+import { disconnectGoogleDrive } from "../firebase";
+
 export const getJarvisDriveFolder = async (token: string): Promise<string> => {
   const folderName = "JARVIS AI Archive";
   
@@ -10,6 +12,10 @@ export const getJarvisDriveFolder = async (token: string): Promise<string> => {
   if (!searchRes.ok) {
     const errData = await searchRes.json().catch(() => ({}));
     const message = errData.error?.message || `HTTP ${searchRes.status}`;
+    disconnectGoogleDrive().catch(() => {});
+    if (message.includes("not been used in project") || message.includes("disabled") || searchRes.status === 401 || searchRes.status === 403) {
+      throw new Error("Google Drive access token updated. Please click 'Reconnect Google Account' below to authorize with the new credentials.");
+    }
     throw new Error(`Google Drive Authentication failed (${message}). Please reconnect your Google account.`);
   }
 
@@ -116,17 +122,50 @@ export interface DriveFile {
   webViewLink: string;
   thumbnailLink?: string;
   createdTime: string;
+  modifiedTime?: string;
   size?: string;
 }
 
-export const listJarvisDriveFiles = async (token: string): Promise<DriveFile[]> => {
-  const folderId = await getJarvisDriveFolder(token);
-  const query = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,mimeType,webViewLink,thumbnailLink,createdTime,size)&orderBy=createdTime desc`, {
+export const listAllGoogleDriveFiles = async (token: string, searchQuery?: string): Promise<DriveFile[]> => {
+  let q = "trashed=false";
+  if (searchQuery && searchQuery.trim()) {
+    const escaped = searchQuery.replace(/'/g, "\\'");
+    q += ` and (name contains '${escaped}')`;
+  }
+  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,webViewLink,thumbnailLink,createdTime,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=30`;
+  const res = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` }
   });
   
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || "Failed to fetch files from Google Drive");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const errMsg = data.error?.message || `HTTP ${res.status}`;
+    disconnectGoogleDrive().catch(() => {});
+    if (errMsg.includes("not been used in project") || errMsg.includes("disabled") || res.status === 401 || res.status === 403) {
+      throw new Error("Google Drive access token expired or updated. Please click 'Reconnect Google Account' below to re-authorize.");
+    }
+    throw new Error(errMsg || "Failed to fetch files from Google Drive");
+  }
   return data.files || [];
 };
+
+export const listJarvisDriveFiles = async (token: string): Promise<DriveFile[]> => {
+  try {
+    const folderId = await getJarvisDriveFolder(token);
+    const query = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,mimeType,webViewLink,thumbnailLink,createdTime,modifiedTime,size)&orderBy=modifiedTime desc`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.files && data.files.length > 0) {
+      return data.files;
+    }
+  } catch (err) {
+    console.warn("Jarvis archive folder listing notice, falling back to all drive files:", err);
+  }
+
+  // Fallback to recent drive files if specific folder is empty or not yet created
+  return listAllGoogleDriveFiles(token);
+};
+

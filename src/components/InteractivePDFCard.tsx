@@ -268,16 +268,28 @@ export function InteractivePDFCard({ data }: { data: PDFData }) {
         )}
 
         {/* Hidden/Off-screen container rendered purely to capture for high-fidelity multi-page PDF generation */}
-        <div className="pointer-events-none" style={{ position: "fixed", left: "-9999px", top: 0, zIndex: -9999, width: "210mm" }}>
-            <div 
-              ref={printContainerRef} 
-              className="bg-white text-slate-900 px-[20mm] py-[10mm] flex flex-col gap-6"
-              style={{ 
-                width: "210mm", 
-                fontFamily: '"Lora", "Noto Serif Bengali", serif',
-                lineHeight: "1.6"
-              }}
-            >
+        <div 
+          className="pointer-events-none select-none" 
+          style={{ 
+            position: "fixed", 
+            left: "-99999px", 
+            top: 0, 
+            width: 0, 
+            height: 0, 
+            overflow: "hidden", 
+            zIndex: -99999, 
+            opacity: 0 
+          }}
+        >
+          <div 
+            ref={printContainerRef} 
+            className="bg-white text-slate-900 px-[20mm] py-[10mm] flex flex-col gap-6"
+            style={{ 
+              width: "210mm", 
+              fontFamily: '"Lora", "Noto Serif Bengali", serif',
+              lineHeight: "1.6"
+            }}
+          >
               {/* Header section dynamically styled based on the chosen headerStyle */}
               {headerStyle === "neon" ? (
                 <div 
@@ -472,14 +484,105 @@ export function InteractivePDFCard({ data }: { data: PDFData }) {
 }
 
 
+/**
+ * SECURITY SANITIZER FOR PDF PREVIEW & EXPORT:
+ * Strips <script> tags, inline on*= event handlers, javascript: URLs,
+ * <iframe>, <object>, <embed>, and external <link>/<img> sources that are not data: URLs.
+ */
+export function sanitizePdfHtml(rawHtml: string): string {
+  if (!rawHtml) return "";
+
+  let cleaned = rawHtml;
+
+  // 1. Initial aggressive regex pass to remove script, iframe, object, embed tags and their contents
+  cleaned = cleaned
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+    .replace(/<script\b[^>]*>/gi, "")
+    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, "")
+    .replace(/<iframe\b[^>]*>/gi, "")
+    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, "")
+    .replace(/<object\b[^>]*>/gi, "")
+    .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, "")
+    .replace(/<embed\b[^>]*>/gi, "")
+    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/href\s*=\s*["']?\s*javascript:[^"'>\s]*["']?/gi, 'href="#"')
+    .replace(/src\s*=\s*["']?\s*javascript:[^"'>\s]*["']?/gi, 'src=""');
+
+  // 2. DOMParser pass for rigorous attribute and element sanitization
+  if (typeof DOMParser !== "undefined") {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(cleaned, "text/html");
+
+      // Strip dangerous tags that might have bypassed regex
+      const dangerousTags = doc.querySelectorAll("script, iframe, object, embed, applet, base");
+      dangerousTags.forEach((el) => el.remove());
+
+      // Strip external <link> elements (allow only fonts/katex or data:)
+      const links = doc.querySelectorAll("link");
+      links.forEach((link) => {
+        const href = link.getAttribute("href") || "";
+        const isFontOrKatex = href.includes("fonts.googleapis") || href.includes("fonts.gstatic") || href.includes("katex");
+        if (!isFontOrKatex && !href.startsWith("data:")) {
+          link.remove();
+        }
+      });
+
+      // Strip external <img> elements that are not data: URLs
+      const imgs = doc.querySelectorAll("img");
+      imgs.forEach((img) => {
+        const src = img.getAttribute("src") || "";
+        if (src && !src.startsWith("data:")) {
+          img.removeAttribute("src");
+        }
+      });
+
+      // Strip all inline on* attributes and javascript: attributes from all elements
+      const allEls = doc.querySelectorAll("*");
+      allEls.forEach((el) => {
+        const attrNames = el.getAttributeNames();
+        for (const name of attrNames) {
+          if (/^on/i.test(name)) {
+            el.removeAttribute(name);
+          }
+        }
+        const href = el.getAttribute("href");
+        if (href && /^\s*javascript:/i.test(href)) {
+          el.setAttribute("href", "#");
+        }
+        const src = el.getAttribute("src");
+        if (src && /^\s*javascript:/i.test(src)) {
+          el.removeAttribute("src");
+        }
+      });
+
+      const isFullHtml = /<html|<head|<body/i.test(rawHtml);
+      if (isFullHtml && doc.documentElement) {
+        cleaned = doc.documentElement.outerHTML;
+      } else if (doc.body) {
+        cleaned = doc.body.innerHTML;
+      }
+    } catch (_) {
+      // Fallback already sanitized by regex pass
+    }
+  }
+
+  // 3. Final regex defense: neutralize external <img src="..."> that are not data: URLs
+  cleaned = cleaned.replace(/<img\b([^>]*?)\bsrc=["'](?!data:)[^"']*["']([^>]*?)>/gi, '<img $1 src="" $2>');
+
+  return cleaned;
+}
+
 export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
-  const printContainerRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [success, setSuccess] = useState(false);
 
-  // Process raw HTML to render KaTeX math symbols
+  // Process raw HTML to sanitize security threats and render KaTeX math symbols
   const processedHtmlContent = React.useMemo(() => {
-    let s = htmlContent;
+    // SECURITY REQUIREMENT: Strip <script>, on*=, javascript:, <iframe>, <object>, <embed>, non-data: links/images
+    const sanitized = sanitizePdfHtml(htmlContent);
+    let s = sanitized;
     
     // Unescape dollar signs
     s = s.replace(/\\\$/g, "$");
@@ -508,19 +611,57 @@ export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
       }
     });
 
-    // Inject CSS to fix blank page and page-break issues
-    const injectedCss = `
+    return s;
+  }, [htmlContent]);
+
+  // Construct a self-contained, isolated HTML document with embedded styling for the iframe sandbox
+  const isolatedFullHtml = React.useMemo(() => {
+    const defaultStyles = `
       <style>
-        * { page-break-inside: auto; }
+        @page { size: A4; margin: 15mm 0; }
+        body {
+          margin: 0;
+          padding: 15mm;
+          box-sizing: border-box;
+          background-color: #ffffff;
+          color: #0f172a;
+          font-family: "Lora", "Noto Serif Bengali", serif;
+          line-height: 1.6;
+          width: 210mm;
+        }
+        * { page-break-inside: auto; box-sizing: border-box; }
         h1, h2, h3, h4, h5, h6 { page-break-after: avoid; page-break-inside: avoid; }
         table, tr, td, th, tbody, thead, tfoot { page-break-inside: auto !important; }
         p { page-break-inside: avoid; }
         .footer, footer { page-break-before: avoid !important; margin-bottom: 0 !important; margin-top: 20px !important; }
       </style>
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400..700;1,400..700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
     `;
 
-    return injectedCss + s;
-  }, [htmlContent]);
+    const content = processedHtmlContent.trim();
+    if (content.toLowerCase().includes("<html") || content.toLowerCase().includes("<!doctype")) {
+      if (content.toLowerCase().includes("<head>")) {
+        return content.replace(/<head>/i, `<head>${defaultStyles}`);
+      } else {
+        return `${defaultStyles}\n${content}`;
+      }
+    }
+
+    return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>JARVIS Generated PDF</title>
+  ${defaultStyles}
+</head>
+<body>
+  ${content}
+</body>
+</html>`;
+  }, [processedHtmlContent]);
 
   // Try to extract a title from the HTML content
   let docTitle = "Generated PDF Document";
@@ -533,19 +674,23 @@ export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
     setIsGenerating(true);
     setSuccess(false);
     try {
-      if (typeof document !== "undefined" && document.fonts && document.fonts.ready) {
-        await document.fonts.ready;
+      const iframe = iframeRef.current;
+      if (!iframe || !iframe.contentDocument || !iframe.contentDocument.body) {
+        throw new Error("Isolated print frame is not ready");
+      }
+
+      const doc = iframe.contentDocument;
+      if (doc.fonts && doc.fonts.ready) {
+        await doc.fonts.ready;
       }
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 350));
 
-      const element = printContainerRef.current;
-      if (!element) throw new Error("Print container ref is not available");
-
+      const element = doc.body;
       const finalFileName = `${docTitle.replace(/[^a-zA-Z0-9-_\u0980-\u09FF]/g, '_')}.pdf`;
 
       const opt = {
-        margin:       [15, 0, 15, 0] as [number, number, number, number], // Top, Right, Bottom, Left margins in mm
+        margin:       [15, 0, 15, 0] as [number, number, number, number],
         filename:     finalFileName,
         image:        { type: 'jpeg' as const, quality: 0.98 },
         html2canvas:  { scale: 2, useCORS: true, logging: false },
@@ -556,7 +701,7 @@ export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
       await html2pdf().set(opt).from(element).save();
       
       setSuccess(true);
-      setTimeout(() => setSuccess(false), 2000);
+      setTimeout(() => setSuccess(false), 2500);
     } catch (e) {
       console.error("Print/Download failed:", e);
     }
@@ -588,13 +733,26 @@ export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
         </button>
       </div>
       
-      {/* Hidden container just for generating PDF canvas */}
-      <div className="pointer-events-none" style={{ position: "fixed", left: "-9999px", top: 0, zIndex: -9999, width: "210mm" }}>
-        <div 
-          ref={printContainerRef} 
-          className="bg-white text-black"
-          style={{ width: "210mm", boxSizing: "border-box", padding: "15mm" }}
-          dangerouslySetInnerHTML={{ __html: processedHtmlContent }}
+      {/* Completely isolated sandbox iframe to guarantee ZERO global CSS bleed and prevent mobile viewport squeeze */}
+      <div 
+        className="pointer-events-none select-none" 
+        style={{ 
+          position: "fixed", 
+          left: "-99999px", 
+          top: 0, 
+          width: 0, 
+          height: 0, 
+          overflow: "hidden", 
+          zIndex: -99999, 
+          opacity: 0 
+        }}
+      >
+        <iframe
+          ref={iframeRef}
+          title="PDF Isolation Frame"
+          sandbox="allow-same-origin"
+          srcDoc={isolatedFullHtml}
+          style={{ width: "210mm", minHeight: "297mm", border: "none" }}
         />
       </div>
     </div>

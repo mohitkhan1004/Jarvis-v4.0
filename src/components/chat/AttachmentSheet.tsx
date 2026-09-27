@@ -28,18 +28,18 @@ export const AttachmentSheet = React.memo(function AttachmentSheet({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-[90] bg-black/50 backdrop-blur-[2px] cursor-pointer"
+            className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm cursor-pointer"
             onClick={() => setIsAttachmentSheetOpen(false)}
             onTouchStart={() => setIsAttachmentSheetOpen(false)}
           />
-          {/* ChatGPT-style Floating Popover Card */}
+          {/* Floating Popover Card */}
           <motion.div
             variants={slideHorizontalVariants}
             initial="hidden"
             animate="visible"
             exit="exit"
             transition={{ type: "spring", damping: 26, stiffness: 340 }}
-            className="fixed bottom-[85px] left-3 sm:left-6 z-[100] w-[230px] sm:w-[250px] bg-[#070c1f]/95 border border-[#00f3ff]/30 rounded-2xl p-2 backdrop-blur-2xl select-none font-sans"
+            className="fixed bottom-[85px] left-3 sm:left-6 z-[100] w-[230px] sm:w-[250px] bg-[#18191c] border border-zinc-800 rounded-2xl p-2 backdrop-blur-xl select-none font-sans shadow-2xl"
           >
             <div className="flex flex-col gap-1">
               {/* Option 1: Camera */}
@@ -49,12 +49,12 @@ export const AttachmentSheet = React.memo(function AttachmentSheet({
                   setIsAttachmentSheetOpen(false);
                   cameraInputRef.current?.click();
                 }}
-                className="flex items-center gap-3.5 w-full px-3 py-2.5 rounded-xl hover:bg-[#00f3ff]/15 active:bg-[#00f3ff]/25 transition-all cursor-pointer group text-left active:scale-98"
+                className="flex items-center gap-3.5 w-full px-3 py-2.5 rounded-xl hover:bg-zinc-800/80 active:bg-zinc-700/60 transition-all cursor-pointer group text-left active:scale-[0.98]"
               >
-                <div className="w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-[#00f3ff] group-hover:scale-105 transition-transform shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-zinc-800/90 border border-zinc-700/80 flex items-center justify-center text-zinc-300 group-hover:text-zinc-100 group-hover:scale-105 transition-all shrink-0">
                   <Camera size={18} />
                 </div>
-                <span className="text-sm font-semibold text-slate-100 group-hover:text-[#00f3ff] font-sans">
+                <span className="text-sm font-medium text-zinc-200 group-hover:text-zinc-100 font-sans">
                   Camera
                 </span>
               </button>
@@ -66,12 +66,12 @@ export const AttachmentSheet = React.memo(function AttachmentSheet({
                   setIsAttachmentSheetOpen(false);
                   imageInputRef.current?.click();
                 }}
-                className="flex items-center gap-3.5 w-full px-3 py-2.5 rounded-xl hover:bg-[#00f3ff]/15 active:bg-[#00f3ff]/25 transition-all cursor-pointer group text-left active:scale-98"
+                className="flex items-center gap-3.5 w-full px-3 py-2.5 rounded-xl hover:bg-zinc-800/80 active:bg-zinc-700/60 transition-all cursor-pointer group text-left active:scale-[0.98]"
               >
-                <div className="w-9 h-9 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400 group-hover:scale-105 transition-transform shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-zinc-800/90 border border-zinc-700/80 flex items-center justify-center text-zinc-300 group-hover:text-zinc-100 group-hover:scale-105 transition-all shrink-0">
                   <ImageIcon size={18} />
                 </div>
-                <span className="text-sm font-semibold text-slate-100 group-hover:text-purple-300 font-sans">
+                <span className="text-sm font-medium text-zinc-200 group-hover:text-zinc-100 font-sans">
                   Photos / Gallery
                 </span>
               </button>
@@ -83,12 +83,12 @@ export const AttachmentSheet = React.memo(function AttachmentSheet({
                   setIsAttachmentSheetOpen(false);
                   docInputRef.current?.click();
                 }}
-                className="flex items-center gap-3.5 w-full px-3 py-2.5 rounded-xl hover:bg-[#00f3ff]/15 active:bg-[#00f3ff]/25 transition-all cursor-pointer group text-left active:scale-98"
+                className="flex items-center gap-3.5 w-full px-3 py-2.5 rounded-xl hover:bg-zinc-800/80 active:bg-zinc-700/60 transition-all cursor-pointer group text-left active:scale-[0.98]"
               >
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-zinc-800/90 border border-zinc-700/80 flex items-center justify-center text-zinc-300 group-hover:text-zinc-100 group-hover:scale-105 transition-all shrink-0">
                   <FileText size={18} />
                 </div>
-                <span className="text-sm font-semibold text-slate-100 group-hover:text-emerald-300 font-sans">
+                <span className="text-sm font-medium text-zinc-200 group-hover:text-zinc-100 font-sans">
                   Files / PDF
                 </span>
               </button>

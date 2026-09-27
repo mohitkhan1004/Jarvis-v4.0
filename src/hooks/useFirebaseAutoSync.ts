@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { syncUserProfileToCloud, syncDialogueToCloud } from "../services/cloudSync"; // I will check if these are exported
+import { useEffect, useRef } from "react";
+import { syncUserProfileToCloud, syncDialogueToCloud, syncChatSessionToCloud } from "../services/cloudSync";
 
 export function useFirebaseAutoSync(params: any) {
   const {
@@ -13,6 +13,8 @@ export function useFirebaseAutoSync(params: any) {
     moreAboutUser, profileHandle, buttonAccentColor, messages, jarvisMemories,
     chatHistoryItems, jarvisBehaviorRules
   } = params;
+
+  const prevChatHistoryRef = useRef<any[]>(chatHistoryItems);
 
   // Real-time Cloud Backup core triggers using entered Google Identity Gmail (Debounced)
   useEffect(() => {
@@ -35,10 +37,6 @@ export function useFirebaseAutoSync(params: any) {
         isReferenceMemories, isReferenceHistory, nicknameMemory, occupationMemory,
         moreAboutUser, profileHandle, buttonAccentColorStr: buttonAccentColor
       };
-      if (geminiKey && typeof geminiKey === "string" && geminiKey.trim()) {
-        syncPayload.geminiKey = geminiKey.trim();
-        syncPayload.geminiKeyPoolStr = JSON.stringify([geminiKey.trim()]);
-      }
       syncUserProfileToCloud(backupKey, syncPayload).catch((e) => console.warn("Background cloud core profile sync postponed: ", e));
     }, 5000);
 
@@ -47,7 +45,7 @@ export function useFirebaseAutoSync(params: any) {
     username, gmail, dateOfBirth, backupEnabled, avatarInitials, avatarImage,
     jarvisTone, selectedVoiceName, googleVoiceName, voiceRate, voicePitch,
     textLanguage, voiceLanguage, connectedApps, jarvisMemories, chatHistoryItems,
-    googleUser, jarvisBehaviorRules, geminiKey, totalRequests, successRequests,
+    googleUser, jarvisBehaviorRules, totalRequests, successRequests,
     totalTokens, averageResponseTime, latencyHistory, appTheme, jarvisVolumePreset,
     voiceEngine, baseStyleTone, isFastAnswers, customInstructions, isReferenceMemories,
     isReferenceHistory, nicknameMemory, occupationMemory, moreAboutUser, profileHandle, buttonAccentColor
@@ -73,10 +71,6 @@ export function useFirebaseAutoSync(params: any) {
         isReferenceMemories, isReferenceHistory, nicknameMemory, occupationMemory,
         moreAboutUser, profileHandle, buttonAccentColorStr: buttonAccentColor
       };
-      if (geminiKey && typeof geminiKey === "string" && geminiKey.trim()) {
-        syncPayload.geminiKey = geminiKey.trim();
-        syncPayload.geminiKeyPoolStr = JSON.stringify([geminiKey.trim()]);
-      }
       syncUserProfileToCloud(backupKey, syncPayload).catch((e) => console.warn("Immediate unload cloud core profile sync postponed: ", e));
     };
 
@@ -116,4 +110,31 @@ export function useFirebaseAutoSync(params: any) {
       return () => clearTimeout(timer);
     }
   }, [messages, backupEnabled, username, gmail, googleUser]);
+
+  // Sync updated chat sessions directly to chat_sessions subcollection in Firestore
+  useEffect(() => {
+    const backupKey = (gmail || "").trim() || username;
+    const shouldSync = (googleUser !== null) || backupEnabled;
+    if (!shouldSync || !backupKey || !Array.isArray(chatHistoryItems)) return;
+
+    const prev = prevChatHistoryRef.current || [];
+    const next = chatHistoryItems;
+
+    next.forEach((session: any) => {
+      if (!session || !session.id) return;
+      const prevSession = prev.find((p: any) => p.id === session.id);
+      // If new session or messages count changed or title changed
+      if (
+        !prevSession ||
+        prevSession.text !== session.text ||
+        (prevSession.messages?.length || 0) !== (session.messages?.length || 0)
+      ) {
+        syncChatSessionToCloud(backupKey, session).catch((err) =>
+          console.warn(`Background cloud session sync postponed for ${session.id}:`, err)
+        );
+      }
+    });
+
+    prevChatHistoryRef.current = chatHistoryItems;
+  }, [chatHistoryItems, backupEnabled, username, gmail, googleUser]);
 }

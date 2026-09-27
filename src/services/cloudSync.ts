@@ -73,7 +73,7 @@ export async function syncUserProfileToCloud(_username: string,
       "gmail", "dateOfBirth", "backupEnabled", "avatarInitials", "avatarImage",
       "jarvisTone", "selectedVoiceName", "googleVoiceName", "voiceRate",
       "voicePitch", "textLanguage", "voiceLanguage", "connectedAppsStr", "jarvisMemoriesStr",
-      "chatHistoryItemsStr", "jarvisBehaviorRulesStr", "geminiKey", "geminiKeyPoolStr",
+      "chatHistoryItemsStr", "jarvisBehaviorRulesStr",
       "disabledGeminiKeysStr", "aiPlanMode",
       "appTheme", "jarvisVolumePreset", "voiceEngine", "baseStyleTone", 
        "isFastAnswers", "customInstructions",
@@ -85,19 +85,21 @@ export async function syncUserProfileToCloud(_username: string,
 
     allowedKeys.forEach(key => {
       if (data[key] !== undefined) {
-        // Prevent background auto-sync from wiping an existing key if state was temporarily empty
-        if ((key === "geminiKey" || key === "geminiKeyPoolStr") && !data.explicitClearGeminiKey) {
-          if (typeof data[key] === "string" && data[key].trim().length > 0) {
-            payload[key] = data[key].trim();
-          }
-        } else {
-          payload[key] = data[key];
-        }
+        payload[key] = data[key];
       }
     });
 
     // Store profile strictly under users/{uid}/profile.name and users/{uid}/profile.email
-    const profileName = data.username || data.profile?.name || auth.currentUser?.displayName || auth.currentUser?.email || "Guest User";
+    let profileName = (data.username || data.profile?.name || auth.currentUser?.displayName || "").trim();
+    if (!profileName || profileName === "Guest User" || profileName === "Guest" || profileName === "User") {
+      if (auth.currentUser?.displayName && auth.currentUser.displayName !== "Guest User" && auth.currentUser.displayName !== "Guest") {
+        profileName = auth.currentUser.displayName;
+      } else if (auth.currentUser?.email) {
+        profileName = auth.currentUser.email.split("@")[0];
+      } else {
+        profileName = "User";
+      }
+    }
     const profileEmail = data.profile?.email || data.gmail || auth.currentUser?.email || "";
     payload.profile = {
       name: profileName,
@@ -122,6 +124,10 @@ export async function syncUserProfileToCloud(_username: string,
     }
 
     const cleanPayload = sanitizeForFirestore(payload);
+    // Explicitly purge legacy plaintext Gemini API keys from client Firestore profile
+    (cleanPayload as any).geminiKey = deleteField();
+    (cleanPayload as any).geminiKeyPoolStr = deleteField();
+
     await setDoc(docRef, cleanPayload, { merge: true });
     console.log("Real-time profile synced to Google Cloud.");
   } catch (err) {
@@ -440,22 +446,6 @@ export async function syncChatSessionToCloud(_username: string, session: any) {
       });
       
       await Promise.all(uploadPromises.filter(Boolean));
-
-      // Clean up / prune any stale messages from cloud subcollection that are no longer in the active session
-      try {
-        const existingDocsSnap = await getDocs(messagesCol);
-        const deletionPromises: Promise<void>[] = [];
-        existingDocsSnap.forEach((d) => {
-          if (!currentValidIds.has(d.id)) {
-            deletionPromises.push(deleteDoc(d.ref).catch(e => console.warn("Failed to prune message:", d.id, e)));
-          }
-        });
-        if (deletionPromises.length > 0) {
-          await Promise.all(deletionPromises);
-        }
-      } catch (pruneErr) {
-        console.warn("Stale cloud message pruning failed (non-fatal):", pruneErr);
-      }
     }
   } catch (err: any) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -707,3 +697,51 @@ export async function recoverAllVoiceMessagesFromCloud(): Promise<any[]> {
     return [];
   }
 }
+
+// ----------------------------------------------------------------------
+// SCHEDULED TASKS SUBCOLLECTION (USER-SCOPED)
+// ----------------------------------------------------------------------
+export async function syncScheduledTaskToCloud(_username: string, task: any) {
+  const opId = getUserDocId();
+  if (!opId || typeof opId !== "string" || !opId.trim() || !task) return;
+  const rawId = task.id;
+  if (!rawId || typeof rawId !== "string" || !rawId.trim()) return;
+  const taskId = rawId.trim();
+  const path = `users/${opId}/scheduled_tasks/${taskId}`;
+  try {
+    const docRef = doc(db, "users", opId, "scheduled_tasks", taskId);
+    const cleanTask = sanitizeForFirestore({ ...task, id: taskId, updatedAt: new Date().toISOString() });
+    await setDoc(docRef, cleanTask);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteScheduledTaskFromCloud(_username: string, taskId: string) {
+  const opId = getUserDocId();
+  if (!opId || typeof opId !== "string" || !opId.trim() || !taskId || typeof taskId !== "string" || !taskId.trim()) return;
+  const cleanId = taskId.trim();
+  const path = `users/${opId}/scheduled_tasks/${cleanId}`;
+  try {
+    const docRef = doc(db, "users", opId, "scheduled_tasks", cleanId);
+    await deleteDoc(docRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function recoverAllScheduledTasksFromCloud(): Promise<any[]> {
+  const opId = getUserDocId();
+  if (!opId || typeof opId !== "string" || !opId.trim()) return [];
+  try {
+    const colRef = collection(db, "users", opId, "scheduled_tasks");
+    const snap = await getDocs(colRef);
+    const items: any[] = [];
+    snap.forEach((doc) => items.push(doc.data()));
+    return items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${opId}/scheduled_tasks`);
+    return [];
+  }
+}
+

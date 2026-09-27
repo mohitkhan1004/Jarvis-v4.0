@@ -315,33 +315,35 @@ export default function WeatherWidget({ onStormDetected }: WeatherWidgetProps) {
           const lat = position.coords.latitude;
           const lon = position.coords.longitude;
           
-          let cityName = "Uluberia";
-          let countryName = "India";
+          let cityName = "Your Location";
+          let countryName = "";
           
           try {
             const geocodeUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`;
             const geoRes = await fetch(geocodeUrl);
             if (geoRes.ok) {
               const geoData = await geoRes.json();
-              cityName = geoData.locality || geoData.city || geoData.principalSubdivision || "Uluberia";
-              countryName = geoData.countryName || "India";
+              cityName = geoData.locality || geoData.city || geoData.principalSubdivision || "Your Location";
+              countryName = geoData.countryName || "";
             }
           } catch (e) {
-            console.warn("Reverse geocode search failed, running standard defaults...", e);
-            cityName = "Uluberia";
-            countryName = "India";
+            console.warn("Reverse geocode search failed, using coordinates...", e);
+            cityName = `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`;
+            countryName = "";
           }
           
           await fetchWeatherDetails(lat, lon, cityName, countryName);
         },
         (geoError) => {
-          console.warn("Geolocation skipped/denied. Syncing standard telemetry...", geoError);
-          fetchWeatherByCity("Uluberia");
+          console.warn("Geolocation skipped/denied:", geoError);
+          setLoading(false);
+          setError("Location access unavailable. Enable device GPS or search for a city below.");
         },
         { timeout: 10000 }
       );
     } else {
-      fetchWeatherByCity("Uluberia");
+      setLoading(false);
+      setError("Geolocation is not supported by this browser. Please search for a city below.");
     }
   };
 
@@ -626,8 +628,37 @@ export default function WeatherWidget({ onStormDetected }: WeatherWidgetProps) {
           </div>
         )}
 
+        {/* Location Unavailable / Prompt Panel */}
+        {!weather && !loading && (
+          <div className="flex flex-col items-center justify-center py-7 px-3 text-center gap-2.5 z-10 relative">
+            <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-amber-300 mb-1">
+              <MapPin size={20} />
+            </div>
+            <div className="text-xs font-semibold text-white">Location Unavailable</div>
+            <div className="text-[10.5px] text-white/60 max-w-[240px]">
+              {error || "Enable device location to see live local weather, or search for any city."}
+            </div>
+            <div className="flex items-center gap-2 mt-2">
+              <button
+                type="button"
+                onClick={fetchWeatherByCoords}
+                className="px-3 py-1.5 rounded-xl text-[9px] font-bold uppercase tracking-wider bg-white/15 hover:bg-white/25 border border-white/10 text-white transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                <Compass size={11} /> Enable Location
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSearch(true)}
+                className="px-3 py-1.5 rounded-xl text-[9px] font-bold uppercase tracking-wider bg-white/15 hover:bg-white/25 border border-white/10 text-white transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                <Search size={11} /> Search City
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Error Alerts */}
-        {error && (
+        {error && weather && (
           <div className="p-2 w-full mt-1.5 border border-red-500/20 bg-red-900/10 rounded-xl flex items-center gap-2">
             <AlertCircle size={12} className="text-red-400 shrink-0" />
             <span className="text-[8.5px] font-mono text-red-300 leading-snug">{error}</span>

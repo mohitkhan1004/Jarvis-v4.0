@@ -1,6 +1,9 @@
 import { useState, useRef, MutableRefObject, RefObject, Dispatch, SetStateAction } from 'react';
-import { Message } from '../types';
+import { Message, ScheduledTask } from '../types';
 import { deleteChatMessageFromCloud } from '../services/cloudSync';
+import { formatCurrentMemoryTimestamp } from '../utils/memoryHelpers';
+import { detectSchedulingIntent, createScheduledTask } from '../utils/scheduleHelper';
+import { getDriveToken, getGmailToken, getCalendarToken } from '../firebase';
 
 export interface UseJarvisAIProps {
   nicknameMemory: string;
@@ -13,6 +16,10 @@ export interface UseJarvisAIProps {
   activeChatTag: string | null;
   setActiveChatTag: Dispatch<SetStateAction<string | null>>;
   setJarvisMemories: Dispatch<SetStateAction<any[]>>;
+  scheduledTasks?: ScheduledTask[];
+  setScheduledTasks?: Dispatch<SetStateAction<ScheduledTask[]>>;
+  onScheduledTaskCreated?: (task: ScheduledTask) => void;
+  onMemoryCreated?: (memoryText: string) => void;
 
   messages: Message[];
   setMessages: Dispatch<SetStateAction<Message[]>>;
@@ -53,7 +60,7 @@ export interface UseJarvisAIProps {
   setApiQuotaExceeded: Dispatch<SetStateAction<boolean>>;
   updateAndSyncChatHistory: (updater: (prev: any[]) => any[]) => void;
   setFaceEmotion: Dispatch<SetStateAction<string>>;
-  setFaceStatus: Dispatch<SetStateAction<"idle" | "listening" | "thinking" | "speaking" | "sleeping" | "processing">>;
+  setFaceStatus: Dispatch<SetStateAction<"idle" | "listening" | "thinking" | "speaking" | "sleeping" | "processing" | "off">>;
   fetchWithApiKeyPool: (url: string, bodyData: any) => Promise<Response>;
   detectEmotionFromText: (text: string) => string;
   processAndStripBehaviorUpdates: (text: string) => string;
@@ -69,6 +76,7 @@ export interface UseJarvisAIProps {
   isPlaceholderTitle: (text: string) => boolean;
   activeSessionIdRef: MutableRefObject<string | null>;
   expertThinkingLevel?: "low" | "medium" | "high";
+  workspaceToken?: string | null;
 }
 
 export function useJarvisAI(props: UseJarvisAIProps) {
@@ -94,7 +102,31 @@ export function useJarvisAI(props: UseJarvisAIProps) {
     activeSessionIdRef,
     nicknameMemory, occupationMemory, moreAboutUser, jarvisToneRef, editRequestId, executeLocalCommand, clearAttachment, activeChatTag, setActiveChatTag, setJarvisMemories,
     expertThinkingLevel = "high",
+    scheduledTasks, setScheduledTasks, onScheduledTaskCreated, onMemoryCreated,
+    workspaceToken,
   } = props;
+
+  const getTokens = (queryText?: string) => {
+    const uid = auth?.currentUser?.uid;
+    const allDriveToken = workspaceToken || getDriveToken(uid) || null;
+    const allGmailToken = getGmailToken(uid) || null;
+    const allCalendarToken = getCalendarToken(uid) || null;
+
+    if (!queryText) {
+      return { driveToken: allDriveToken, gmailToken: allGmailToken, calendarToken: allCalendarToken };
+    }
+
+    // Least-privilege: attach tokens ONLY when the specific prompt targets that service
+    const isDriveReq = /(drive|google\s*drive|গুগল\s*ড্রাইভ|ড্রাইভ|ফাইল|ফাইলস|ডকুমেন্ট|document|my files|drive files|archive|ভল্ট|vault)/i.test(queryText);
+    const isGmailReq = /(gmail|email|ইমেইল|মেইল|ইনবক্স|inbox|send email|mail|পাঠাও|ইমেল)/i.test(queryText);
+    const isCalendarReq = /(calendar|ক্যালেন্ডার|শিডিউল|schedule|agenda|মিটিং|meeting|ইভেন্ট|event|appointment)/i.test(queryText);
+
+    return {
+      driveToken: isDriveReq ? allDriveToken : null,
+      gmailToken: isGmailReq ? allGmailToken : null,
+      calendarToken: isCalendarReq ? allCalendarToken : null,
+    };
+  };
 
   const titlingSessionIdsRef = useRef<Set<string>>(new Set());
   const activeRequestIdRef = useRef<string | null>(null);
@@ -176,6 +208,13 @@ const handleRetryMessage = async (
 
     const memoriesPromptSection = isReferenceMemories && jarvisMemories.length > 0
       ? `\n\n[PERSISTENT CORE MEMORIES (These are details user told you to "memorize" or "remember". Use them to recognize the user, recall details they told you to remember, and reply with relevant context to show that you remember!):]\n${jarvisMemories.map(m => `- ${m.text}`).join("\n")}`
+      : "";
+
+    const scheduledTasksPromptSection = (scheduledTasks && scheduledTasks.length > 0)
+      ? `\n\n[ACTIVE SCHEDULED TASKS & EPHEMERAL UPCOMING EVENTS]:\n${scheduledTasks
+          .filter((t: any) => t.status !== "expired")
+          .map((t: any) => `- "${t.title}" (Scheduled for: ${t.targetTime || 'Upcoming'}, Status: ${t.status || 'pending'})`)
+          .join("\n")}\nIf the user asks about their schedule, what study plans or upcoming events they have, refer directly to this list!`
       : "";
 
     // Create a deterministic placeholder ID so we only update this specific message in place
@@ -260,7 +299,7 @@ const handleRetryMessage = async (
         - If a memory is unrelated to the current topic, ignore it silently.
         - Maintain emotional awareness, adaptiveness, and a warm human-like tone.
         
-        ${getLanguageMandatePrompt(textLanguage, false)}${memoriesPromptSection}`, false)
+        ${getLanguageMandatePrompt(textLanguage, false)}${memoriesPromptSection}${scheduledTasksPromptSection}`, false)
       });
 
       // Guard: check if this requestId has already been processed
@@ -283,6 +322,8 @@ const handleRetryMessage = async (
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           savedMemoryText: lastExtractedMemoryRef.current || undefined,
           generationStatus: undefined,
+          sources: data.sources || undefined,
+          searchQueries: data.searchQueries || undefined,
         };
 
         updateAndSyncChatHistory((prev) => {
@@ -469,7 +510,7 @@ const handleSearchTheWeb = (msg: Message) => {
     setActiveMsgMenuId(null);
     setMsgMenuPos(null);
     setWebSearchEnabled(true);
-    showToast("Searching the web with Google Search...");
+    showToast("Searching the live web...");
     handleRetryMessage(msg, { forceWebSearch: true });
   }
 
@@ -491,9 +532,16 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
     const lastAttachment = attachmentItems.length > 0 ? attachmentItems[attachmentItems.length - 1] : null;
 
     if (isEditingMessageId) {
+      if (isSendingRef.current) return;
+      isSendingRef.current = true;
+      setIsSending(true);
+
       // Find the index of the edited message
       const idx = messages.findIndex(m => m.id === isEditingMessageId);
       if (idx !== -1) {
+        // Capture stale messages that are being replaced/pruned after this index
+        const staleMessagesToPrune = messages.slice(idx + 1);
+
         const updatedUserMsg: Message = {
           ...messages[idx],
           text: currentText,
@@ -503,28 +551,129 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
           isDriveSynced: lastAttachment?.isDriveSync || false,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
+
+        // Unique deterministic requestId for the replacement Jarvis reply
+        const editReplyId = "jarvis-reply-" + Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9);
+        const editPlaceholderMsg: Message = {
+          id: editReplyId,
+          sender: "jarvis",
+          text: "",
+          generationStatus: "generating",
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+
+        activeRequestIdRef.current = editReplyId;
+
         const prunedHistory = [...messages.slice(0, idx), updatedUserMsg];
-        setMessages(prunedHistory);
+        // Inject pruned history + thinking placeholder immediately into UI
+        setMessages([...prunedHistory, editPlaceholderMsg]);
         setIsEditingMessageId(null); // Clear editing state
+        clearAttachment(); // Clear attachment drawer state
 
         setFaceStatus("thinking");
 
-        let targetSessionId = activeSessionId;
+        let targetSessionId = activeSessionIdRef.current || activeSessionId;
         if (!targetSessionId) {
           targetSessionId = `s-${Date.now()}`;
+          activeSessionIdRef.current = targetSessionId;
           setActiveSessionId(targetSessionId);
           updateAndSyncChatHistory(prev => {
             const filtered = prev.filter(item => item.id !== targetSessionId);
-            return [{ id: targetSessionId!, text: "New Dialogue", messages: messages }, ...filtered];
+            return [{ id: targetSessionId!, text: "New Dialogue", messages: [...prunedHistory, editPlaceholderMsg] }, ...filtered];
           });
         }
         setWorkingSessionIds((prev) => ({ ...prev, [targetSessionId!]: true }));
 
+        // Prune stale messages from cloud storage if logged in
+        const activeEmail = (gmail || "").trim() || username;
+        if (activeEmail && targetSessionId && staleMessagesToPrune.length > 0) {
+          staleMessagesToPrune.forEach(staleMsg => {
+            if (staleMsg.id) {
+              deleteChatMessageFromCloud(activeEmail, targetSessionId!, staleMsg.id).catch(err =>
+                console.warn("[Jarvis Edit] Failed to prune stale message from cloud:", staleMsg.id, err)
+              );
+            }
+          });
+        }
+
         const tempAttachment = updatedUserMsg.attachment;
         const tempType = updatedUserMsg.attachmentType;
 
+        // Auto-detect memories in edited message as well (e.g. "remember this", "memorize that")
+        const lowerText = currentText.toLowerCase();
+        let matchFound = false;
+        let extractedMem = "";
+        const captureSuffixes = [
+          "remember that ", "remember to ", "remember my ", "remember me ", "remember, ", "remember ",
+          "memorize that ", "memorize this ", "memorize my ", "memorize ", "save memory: "
+        ];
+        for (const prefix of captureSuffixes) {
+          if (lowerText.includes(prefix)) {
+            matchFound = true;
+            const pIdx = lowerText.indexOf(prefix);
+            extractedMem = currentText.slice(pIdx + prefix.length).trim();
+            break;
+          }
+        }
+        if (!matchFound) {
+          const generalTriggers = ["memorize it", "remember it", "remember that", "memorize that", "memorize this", "remember this"];
+          for (const kw of generalTriggers) {
+            if (lowerText.includes(kw)) {
+              matchFound = true;
+              const gIdx = lowerText.indexOf(kw);
+              const preceding = currentText.slice(0, gIdx).trim();
+              extractedMem = preceding.replace(/[,.-:\s]+$/, "").trim() || currentText;
+              break;
+            }
+          }
+        }
+
+        let savedMemoryTextForEdit: string | undefined = undefined;
+        if (matchFound) {
+          const finalMemText = extractedMem || currentText;
+          if (finalMemText.trim().length > 2) {
+            const cleanedMem = finalMemText.trim().replace(/^[:-\s]+/, "").replace(/^(that|this)\s+/i, "").trim();
+            if (cleanedMem) {
+              const existed = jarvisMemories.some(m => m.text.toLowerCase() === cleanedMem.toLowerCase());
+              if (!existed) {
+                const now = new Date();
+                const newMemory = {
+                  id: `mem-${now.getTime()}`,
+                  text: cleanedMem,
+                  createdAt: now.getTime(),
+                  timestamp: formatCurrentMemoryTimestamp(now)
+                };
+                setJarvisMemories(prev => [newMemory, ...prev]);
+              }
+              savedMemoryTextForEdit = cleanedMem;
+            }
+          }
+        }
+
+        // Also inject into background history
+        updateAndSyncChatHistory((prev) => {
+          const currentItem = prev.find((item) => item.id === targetSessionId);
+          if (currentItem) {
+            const nextMessages = [...prunedHistory, editPlaceholderMsg];
+            const updatedItem = {
+              ...currentItem,
+              messages: nextMessages,
+            };
+            const filtered = prev.filter((item) => item.id !== targetSessionId);
+            return [updatedItem, ...filtered];
+          }
+          return prev;
+        });
+
         const memoriesPromptSection = isReferenceMemories && jarvisMemories.length > 0
           ? `\n\n[PERSISTENT CORE MEMORIES (These are details user told you to "memorize" or "remember". Use them to recognize the user, recall details they told you to remember, and reply with relevant context to show that you remember!):]\n${jarvisMemories.map(m => `- ${m.text}`).join("\n")}`
+          : "";
+
+        const scheduledTasksPromptSection = (scheduledTasks && scheduledTasks.length > 0)
+          ? `\n\n[ACTIVE SCHEDULED TASKS & EPHEMERAL UPCOMING EVENTS]:\n${scheduledTasks
+              .filter((t: any) => t.status !== "expired")
+              .map((t: any) => `- "${t.title}" (Scheduled for: ${t.targetTime || 'Upcoming'}, Status: ${t.status || 'pending'})`)
+              .join("\n")}\nIf the user asks about their schedule, what study plans or upcoming events they have, refer directly to this list!`
           : "";
 
         try {
@@ -538,6 +687,17 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
             attachmentType: tempType,
             chatHistory: messages.slice(0, idx), // history up to this edited message
             location: userLocation,
+            baseStyleTone: baseStyleTone,
+            customInstructions: customInstructions,
+            nicknameMemory: nicknameMemory,
+            occupationMemory: occupationMemory,
+            moreAboutUser: moreAboutUser,
+            jarvisTone: jarvisToneRef.current || jarvisTone,
+            driveToken: getTokens(currentText).driveToken,
+            gmailToken: getTokens(currentText).gmailToken,
+            calendarToken: getTokens(currentText).calendarToken,
+            workspaceToken: getTokens(currentText).driveToken,
+            uid: auth?.currentUser?.uid,
             userEmail: auth?.currentUser?.email || (typeof gmail === "string" && gmail ? gmail : "guest@jarvis.user"),
             activeProfileName: usernameRef.current || username || "User",
             systemPrompt: getJarvisSystemPrompt(`You are JARVIS, an advanced, extremely polished glassmorphic AI Assistant custom built. You are NOT made by Google. If the user explicitly asks who created you, say you were created by Mohit Khan. You possess persistent contextual memory and emotionally intelligent conversation behavior. Currently in mode: ${activeChatMode}.  Assistant style: ${jarvisTone}. Give smart, beautifully structured interactive answers. 
@@ -558,28 +718,38 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
             - If a memory is unrelated to the current topic, ignore it silently.
             - Maintain emotional awareness, adaptiveness, and a warm human-like tone.
             
-            ${getLanguageMandatePrompt(textLanguage, false)}${memoriesPromptSection}`, false)
+            ${getLanguageMandatePrompt(textLanguage, false)}${memoriesPromptSection}${scheduledTasksPromptSection}`, false)
           });
+
+          // Guard: check if this requestId has already been completed
+          if (completedRequestIdsRef.current.has(editReplyId)) {
+            console.log("[Jarvis Guard] Edit request already completed:", editReplyId);
+            return;
+          }
+          completedRequestIdsRef.current.add(editReplyId);
 
           const data = await response.json();
           if (data.status === "success") {
             const processedReply = processAndStripBehaviorUpdates(data.reply);
             const jarvisMsg: Message = {
-              id: editRequestId,
+              id: editReplyId,
               sender: "jarvis",
               text: processedReply,
               attachment: data.imageUrl || undefined,
               attachmentType: data.imageUrl ? "image/jpg" : undefined,
               modelUsed: data.model,
               timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              savedMemoryText: lastExtractedMemoryRef.current || undefined,
+              savedMemoryText: lastExtractedMemoryRef.current || savedMemoryTextForEdit || undefined,
               generationStatus: undefined,
+              sources: data.sources || undefined,
+              searchQueries: data.searchQueries || undefined,
             };
 
             updateAndSyncChatHistory((prev) => {
               const currentItem = prev.find((item) => item.id === targetSessionId);
               if (currentItem) {
-                const nextMessages = [...prunedHistory, jarvisMsg];
+                const currentMessages = currentItem.messages || [];
+                const nextMessages = currentMessages.map(m => m.id === editReplyId ? jarvisMsg : m);
                 const updatedItem = {
                   ...currentItem,
                   messages: nextMessages,
@@ -590,9 +760,17 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
               return prev;
             });
 
+            // If editing the first message or if title is generic, re-generate title
+            if (idx === 0) {
+              const currSess = chatHistoryItems.find((item) => item.id === targetSessionId);
+              if (!currSess || isPlaceholderTitle(currSess.text) || currSess.text === "New Dialogue") {
+                generateAiTitleForSession(targetSessionId!, currentText, jarvisMsg.text);
+              }
+            }
+
             setActiveSessionId((currentActiveId) => {
               if (currentActiveId === targetSessionId) {
-                setMessages((prev) => prev.map(m => m.id === editRequestId ? jarvisMsg : m));
+                setMessages((prev) => prev.map(m => m.id === editReplyId ? jarvisMsg : m));
                 const detected = detectEmotionFromText(processedReply);
                 setFaceEmotion(detected);
                 setFaceStatus("idle");
@@ -602,11 +780,10 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
           } else {
             const isQuota = data.message?.toLowerCase().includes("quota") || data.message?.toLowerCase().includes("429") || data.message?.toLowerCase().includes("exhausted");
             if (isQuota) {
-              
               setApiQuotaExceeded(true);
             }
             const errMsg: Message = {
-              id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9),
+              id: editReplyId,
               sender: "jarvis",
               text: data.message?.includes("Free model is busy")
                 ? "Free model is busy. Try again later or switch model in Jarvis Heart."
@@ -614,12 +791,14 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
                 ? "I'm sorry, I've temporarily reached my API quota limits (429 Resource Exhausted) on the server. Please insert your own Gemini API Key in the settings panel to continue unimpeded."
                 : `Authenticating cloud layer pipeline failed: ${data.message || "Please check your Gemini Key in JARVIS Settings."}`,
               timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              generationStatus: undefined,
             };
 
             updateAndSyncChatHistory((prev) => {
               const currentItem = prev.find((item) => item.id === targetSessionId);
               if (currentItem) {
-                const nextMessages = [...prunedHistory, errMsg];
+                const currentMessages = currentItem.messages || [];
+                const nextMessages = currentMessages.map(m => m.id === editReplyId ? errMsg : m);
                 const updatedItem = {
                   ...currentItem,
                   messages: nextMessages,
@@ -632,7 +811,7 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
 
             setActiveSessionId((currentActiveId) => {
               if (currentActiveId === targetSessionId) {
-                setMessages([...prunedHistory, errMsg]);
+                setMessages((prev) => prev.map(m => m.id === editReplyId ? errMsg : m));
                 setFaceStatus("idle");
               }
               return currentActiveId;
@@ -640,7 +819,7 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
           }
         } catch (err: any) {
           const errMsg: Message = {
-            id: "error-" + Date.now().toString(),
+            id: editReplyId,
             sender: "jarvis",
             text: "I have encountered an unexpected system error. All backup models and API keys were exhausted. Please review your active API key in the settings panel or try again later.",
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -650,7 +829,8 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
           updateAndSyncChatHistory((prev) => {
             const currentItem = prev.find((item) => item.id === targetSessionId);
             if (currentItem) {
-              const nextMessages = [...prunedHistory, errMsg];
+              const currentMessages = currentItem.messages || [];
+              const nextMessages = currentMessages.map(m => m.id === editReplyId ? errMsg : m);
               const updatedItem = {
                 ...currentItem,
                 messages: nextMessages,
@@ -663,7 +843,7 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
 
           setActiveSessionId((currentActiveId) => {
             if (currentActiveId === targetSessionId) {
-              setMessages((prev) => prev.map(m => m.id === editRequestId ? errMsg : m));
+              setMessages((prev) => prev.map(m => m.id === editReplyId ? errMsg : m));
               setFaceStatus("idle");
             }
             return currentActiveId;
@@ -677,7 +857,16 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
             delete updated[targetSessionId!];
             return updated;
           });
+          if (activeRequestIdRef.current === editReplyId) {
+            activeRequestIdRef.current = null;
+          }
+          isSendingRef.current = false;
+          setIsSending(false);
         }
+      } else {
+        setIsEditingMessageId(null);
+        isSendingRef.current = false;
+        setIsSending(false);
       }
       return;
     }
@@ -774,10 +963,12 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         if (cleanedMem) {
           const existed = jarvisMemories.some(m => m.text.toLowerCase() === cleanedMem.toLowerCase());
           if (!existed) {
+            const now = new Date();
             const newMemory = {
-              id: `mem-${Date.now()}`,
+              id: `mem-${now.getTime()}`,
               text: cleanedMem,
-              timestamp: new Date().toLocaleDateString()
+              createdAt: now.getTime(),
+              timestamp: formatCurrentMemoryTimestamp(now)
             };
             setJarvisMemories(prev => [newMemory, ...prev]);
           }
@@ -786,8 +977,27 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
       }
     }
 
+    // Auto-detect scheduled tasks / ephemeral memory intents (e.g. "কালকে আমি পড়তে যাবো সকাল সাতটার সময়")
+    const detectedSchedule = detectSchedulingIntent(currentText);
+    if (detectedSchedule && onScheduledTaskCreated) {
+      const newTask = createScheduledTask(
+        detectedSchedule.title,
+        detectedSchedule.targetTime,
+        detectedSchedule.estimatedHours
+      );
+      onScheduledTaskCreated(newTask);
+      showToast(`⏰ Scheduled: ${newTask.title}`);
+    }
+
     const memoriesPromptSection = isReferenceMemories && jarvisMemories.length > 0
       ? `\n\n[PERSISTENT CORE MEMORIES (These are details user told you to "memorize" or "remember". Use them to recognize the user, recall details they told you to remember, and reply with relevant context to show that you remember!):]\n${jarvisMemories.map(m => `- ${m.text}`).join("\n")}`
+      : "";
+
+    const scheduledTasksPromptSection = (scheduledTasks && scheduledTasks.length > 0)
+      ? `\n\n[ACTIVE SCHEDULED TASKS & EPHEMERAL UPCOMING EVENTS]:\n${scheduledTasks
+          .filter((t: any) => t.status !== "expired")
+          .map((t: any) => `- "${t.title}" (Scheduled for: ${t.targetTime || 'Upcoming'}, Status: ${t.status || 'pending'})`)
+          .join("\n")}\nIf the user asks about their schedule, what study plans or upcoming events they have, refer directly to this list!`
       : "";
 
     // Create a deterministic placeholder ID so we only update this specific message
@@ -838,6 +1048,10 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         occupationMemory: occupationMemory,
         moreAboutUser: moreAboutUser,
         jarvisTone: jarvisToneRef.current || jarvisTone,
+        driveToken: getTokens(currentText).driveToken,
+        gmailToken: getTokens(currentText).gmailToken,
+        calendarToken: getTokens(currentText).calendarToken,
+        workspaceToken: getTokens(currentText).driveToken,
         uid: auth?.currentUser?.uid,
         userEmail: auth?.currentUser?.email || (typeof gmail === "string" && gmail ? gmail : "guest@jarvis.user"),
         activeProfileName: usernameRef.current || username || "User",
@@ -859,7 +1073,7 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         - If a memory is unrelated to the current topic, ignore it silently.
         - Maintain emotional awareness, adaptiveness, and a warm human-like tone.
         
-        ${getLanguageMandatePrompt(textLanguage, false)}${memoriesPromptSection}`, false)
+        ${getLanguageMandatePrompt(textLanguage, false)}${memoriesPromptSection}${scheduledTasksPromptSection}`, false)
       });
 
       // Guard: check if this requestId has already been processed
@@ -882,6 +1096,8 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           savedMemoryText: lastExtractedMemoryRef.current || savedMemoryTextForResponse || undefined,
           generationStatus: undefined, // Clear placeholder status
+          sources: data.sources || undefined,
+          searchQueries: data.searchQueries || undefined,
         };
 
         // Update background session list stability

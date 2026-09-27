@@ -2,21 +2,21 @@
 @import "tailwindcss";
 
 :root {
-  /* Default variables (Cosmic Theme) */
-  --bg-color-1: #04091e;
-  --bg-color-2: #010309;
-  --bg-gradient: radial-gradient(circle at top, var(--bg-color-1), var(--bg-color-2));
-  --text-main: #e2e8f0;
-  --text-muted: #94a3b8;
-  --accent: #00f3ff;
-  --accent-rgb: 0, 243, 255;
+  /* Default variables (Deep Slate Minimalist Theme - ChatGPT Style) */
+  --bg-color-1: #17181c;
+  --bg-color-2: #121316;
+  --bg-gradient: radial-gradient(circle at top, #17181c, #121316);
+  --text-main: #ececec;
+  --text-muted: #9496a1;
+  --accent: #d4d4d8;
+  --accent-rgb: 212, 212, 216;
   --accent-glow: transparent;
-  --border-muted: transparent;
-  --glass-bg: transparent;
-  --panel-bg: transparent;
+  --border-muted: rgba(255, 255, 255, 0.08);
+  --glass-bg: #1c1d22;
+  --panel-bg: #1e1f25;
   --shadow-color: transparent;
 
-  /* Claude AI Typography Stack (Lora Serif + Plus Jakarta Sans + Fira Code + Bengali Serif) */
+  /* Claude AI & ChatGPT Typography Stack */
   --font-family-serif: "Lora", "Noto Serif Bengali", Georgia, serif;
   --font-family-sans: "Lora", "Noto Serif Bengali", Georgia, serif;
   --font-family-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -24,17 +24,17 @@
 
 /* Theme definitions */
 .theme-cosmic {
-  --bg-color-1: #04091e;
-  --bg-color-2: #010309;
-  --bg-gradient: radial-gradient(circle at top, var(--bg-color-1), var(--bg-color-2));
-  --text-main: #e2e8f0;
-  --text-muted: #94a3b8;
-  --accent: #00f3ff;
-  --accent-rgb: 0, 243, 255;
+  --bg-color-1: #17181c;
+  --bg-color-2: #121316;
+  --bg-gradient: radial-gradient(circle at top, #17181c, #121316);
+  --text-main: #ececec;
+  --text-muted: #9496a1;
+  --accent: #d4d4d8;
+  --accent-rgb: 212, 212, 216;
   --accent-glow: transparent;
-  --border-muted: transparent;
-  --glass-bg: transparent;
-  --panel-bg: transparent;
+  --border-muted: rgba(255, 255, 255, 0.08);
+  --glass-bg: #1c1d22;
+  --panel-bg: #1e1f25;
   --shadow-color: transparent;
 
   --font-family-serif: "Lora", "Noto Serif Bengali", Georgia, serif;
@@ -160,16 +160,12 @@
   }
 }
 
-/* Base style transition default settings for interactive elements to blend perfectly on theme transition */
-#app-root-shell, .cyber-glass, button, input, select, textarea, div, p, span, h1, h2, h3, h4, h5, h6, aside, main, header, footer {
+/* Base style transition scoped to container elements on theme transition */
+#app-root-shell, .theme-transition {
   transition: 
-    background-color 1.2s cubic-bezier(0.25, 1, 0.5, 1),
-    background-image 1.2s cubic-bezier(0.25, 1, 0.5, 1),
-    border-color 1s cubic-bezier(0.25, 1, 0.5, 1),
-    color 1s cubic-bezier(0.25, 1, 0.5, 1),
-    box-shadow 1.2s cubic-bezier(0.25, 1, 0.5, 1),
-    backdrop-filter 1.2s cubic-bezier(0.25, 1, 0.5, 1),
-    -webkit-backdrop-filter 1.2s cubic-bezier(0.25, 1, 0.5, 1);
+    background-color 0.3s ease,
+    border-color 0.3s ease,
+    color 0.3s ease;
 }
 
 /* Custom scrollbar for cybernetic panels */
@@ -188,161 +184,56 @@
   background: var(--accent);
 }
 
-/* Glassmorphism effects mapped to CSS variables */
+/* Glassmorphism & Surface styling optimized for 60fps rendering */
 .theme-gradient-text {
   background: linear-gradient(to right, var(--accent) 0%, var(--text-main) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   text-fill-color: transparent;
-  
 }
 
 .cyber-glass {
-  background: var(--glass-bg, rgba(7, 12, 31, 0.75));
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid var(--border-muted, rgba(255, 255, 255, 0.12));
-  box-shadow: 
-    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -1px 1px 0 rgba(0, 243, 255, 0.06),
-    0 15px 35px -10px rgba(0, 0, 0, 0.5);
-  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  background: #1c1d22;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.35);
 }
 
 .liquid-glass {
-  background: rgba(7, 14, 34, 0.68);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 
-    inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -1px 2px 0 rgba(0, 243, 255, 0.08),
-    0 20px 40px -15px rgba(0, 0, 0, 0.6);
-  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  background: #1c1d22;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 6px 22px -4px rgba(0, 0, 0, 0.35);
 }
 
 .liquid-glass-dock {
-  background: rgba(6, 11, 28, 0.78);
-  backdrop-filter: blur(32px) saturate(200%);
-  -webkit-backdrop-filter: blur(32px) saturate(200%);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 
-    inset 0 1px 2px 0 rgba(255, 255, 255, 0.28),
-    0 16px 36px -10px rgba(0, 0, 0, 0.7);
-  transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  background: #202127;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.4);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .liquid-glass-dock:focus-within {
-  border-color: rgba(0, 243, 255, 0.45);
-  box-shadow: 
-    inset 0 1px 2px 0 rgba(255, 255, 255, 0.35),
-    0 20px 45px -10px rgba(0, 0, 0, 0.75);
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.45);
 }
 
+/* Super lightweight chat bubbles without nested blur stacking */
 .liquid-bubble-user {
-  background: linear-gradient(135deg, rgba(0, 243, 255, 0.18) 0%, rgba(3, 30, 60, 0.75) 100%);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(0, 243, 255, 0.35);
-  box-shadow: 
-    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.35),
-    0 10px 25px -5px rgba(0, 0, 0, 0.4);
+  background: #26272e;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.2);
 }
 
 .liquid-bubble-jarvis {
-  background: linear-gradient(145deg, rgba(10, 18, 42, 0.8) 0%, rgba(5, 9, 24, 0.85) 100%);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 
-    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 1px 0 rgba(0, 243, 255, 0.06),
-    0 12px 30px -8px rgba(0, 0, 0, 0.5);
-}
-
-/* Ambient Liquid Blobs for Canvas Backdrop */
-@keyframes liquidFloat1 {
-  0% {
-    transform: translate(0px, 0px) scale(1) rotate(0deg);
-  }
-  33% {
-    transform: translate(35px, -45px) scale(1.12) rotate(120deg);
-  }
-  66% {
-    transform: translate(-25px, 30px) scale(0.92) rotate(240deg);
-  }
-  100% {
-    transform: translate(0px, 0px) scale(1) rotate(360deg);
-  }
-}
-
-@keyframes liquidFloat2 {
-  0% {
-    transform: translate(0px, 0px) scale(1) rotate(0deg);
-  }
-  33% {
-    transform: translate(-40px, 35px) scale(0.9) rotate(-110deg);
-  }
-  66% {
-    transform: translate(30px, -25px) scale(1.15) rotate(-230deg);
-  }
-  100% {
-    transform: translate(0px, 0px) scale(1) rotate(-360deg);
-  }
-}
-
-@keyframes liquidFloat3 {
-  0% {
-    transform: translate(0px, 0px) scale(1);
-  }
-  50% {
-    transform: translate(25px, 35px) scale(1.2);
-  }
-  100% {
-    transform: translate(0px, 0px) scale(1);
-  }
-}
-
-.animate-liquid-blob-1 {
-  animation: liquidFloat1 22s infinite ease-in-out;
-  will-change: transform;
-}
-
-.animate-liquid-blob-2 {
-  animation: liquidFloat2 28s infinite ease-in-out;
-  will-change: transform;
-}
-
-.animate-liquid-blob-3 {
-  animation: liquidFloat3 18s infinite ease-in-out;
-  will-change: transform;
-}
-
-
-
-/* Moving laser scanner scanline beam */
-.scanner-scanline {
-  background: linear-gradient(
-    to bottom,
-    rgba(var(--accent-rgb), 0) 0%,
-    rgba(var(--accent-rgb), 0) 10%,
-    rgba(var(--accent-rgb), 0.4) 50%,
-    rgba(var(--accent-rgb), 0.8) 51%,
-    rgba(var(--accent-rgb), 0) 55%,
-    rgba(var(--accent-rgb), 0) 100%
-  );
-  background-size: 100% 25px;
-  animation: scannerSweep 2s infinite linear;
-}
-
-@keyframes scannerSweep {
-  0% {
-    background-position: 0% 0%;
-  }
-  100% {
-    background-position: 0% 100%;
-  }
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 @keyframes shimmer {
@@ -519,34 +410,30 @@
     border-color: var(--border-muted) !important;
   }
 
-  /* Remove dark glass effects for light slate theme */
+  /* Optimized lightweight surfaces for light slate theme */
   .liquid-glass, .cyber-glass, .liquid-glass-dock {
-    background: rgba(255, 255, 255, 0.92) !important;
-    backdrop-filter: blur(24px) saturate(150%) !important;
-    -webkit-backdrop-filter: blur(24px) saturate(150%) !important;
+    background: rgba(255, 255, 255, 0.96) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
     border: 1px solid var(--border-muted) !important;
-    box-shadow: 
-      inset 0 1px 2px 0 rgba(255, 255, 255, 1),
-      0 12px 30px -10px rgba(0, 0, 0, 0.05) !important;
+    box-shadow: 0 4px 16px -3px rgba(0, 0, 0, 0.05) !important;
   }
 
   .liquid-glass-dock:focus-within {
     border-color: var(--accent) !important;
-    box-shadow: 
-      inset 0 1px 2px 0 rgba(255, 255, 255, 1),
-      0 15px 35px -10px rgba(0, 0, 0, 0.08) !important;
+    box-shadow: 0 6px 20px -3px rgba(0, 0, 0, 0.08) !important;
   }
 
   .liquid-bubble-user {
-    background: linear-gradient(135deg, rgba(241, 245, 249, 0.9) 0%, rgba(226, 232, 240, 0.9) 100%) !important;
+    background: linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%) !important;
     border: 1px solid var(--border-muted) !important;
-    box-shadow: 0 4px 15px -5px rgba(0, 0, 0, 0.03) !important;
+    box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.04) !important;
   }
 
   .liquid-bubble-jarvis {
-    background: linear-gradient(145deg, rgba(255, 255, 255, 0.95) 0%, rgba(248, 250, 252, 0.95) 100%) !important;
+    background: #ffffff !important;
     border: 1px solid var(--border-muted) !important;
-    box-shadow: 0 4px 15px -5px rgba(0, 0, 0, 0.02) !important;
+    box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.03) !important;
   }
 
   /* Override gradient texts on homepage ("Hello Mohit", "Jarvis Core", etc.) */
@@ -815,3 +702,28 @@
     margin: 0;
     align-self: center;
 }
+
+/* Device screen adaptive layout & safe-area helpers */
+.safe-pb-area {
+  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt-area {
+  padding-top: max(0.375rem, env(safe-area-inset-top));
+}
+
+.safe-h-screen {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Mobile Touch Target Ergonomics */
+@media (max-width: 768px) {
+  .touch-target-mobile {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+

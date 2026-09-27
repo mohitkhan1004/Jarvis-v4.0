@@ -86,9 +86,49 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "rule"]
+    },
+    "AuthorizedUser": {
+      "title": "AuthorizedUser",
+      "description": "Whitelist of verified users approved by the admin to use JARVIS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string" },
+        "approvedAt": { "type": "string" },
+        "addedBy": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "lastActiveAt": { "type": "string" }
+      },
+      "required": ["email", "status"]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Pending requests from new users who logged in and are waiting for admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "requestedAt": { "type": "string" },
+        "status": { "type": "string" },
+        "note": { "type": "string" }
+      },
+      "required": ["email", "status"]
     }
   },
   "firestore": {
+    "/authorized_users/{userDocId}": {
+      "schema": "AuthorizedUser",
+      "description": "Authorized whitelist of user accounts permitted to access JARVIS."
+    },
+    "/access_requests/{requestDocId}": {
+      "schema": "AccessRequest",
+      "description": "Access requests submitted by unapproved users seeking operator approval."
+    },
     "/users/{userId}": {
       "schema": "UserProfile",
       "description": "Document holding setting parameters, personal information, and avatar data URL."

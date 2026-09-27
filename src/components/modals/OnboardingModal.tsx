@@ -2,6 +2,7 @@ import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Camera, Check } from "lucide-react";
 import { JARVIS_LOGO_BASE64 } from "../../assets/logo";
+import { auth } from "../../firebase";
 
 interface OnboardingModalProps {
   showWelcomeOnboarding: boolean;
@@ -63,17 +64,17 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
             initial={{ scale: 0.95, y: 20 }}
             animate={{ scale: 1, y: 0 }}
             exit={{ scale: 0.95, y: -20 }}
-            className="w-full max-w-md bg-[#0b1228]/90 border border-slate-800 rounded-[28px] p-6 sm:p-8 backdrop-blur-2xl relative z-10 shadow-2xl my-auto"
+            className="w-full max-w-md bg-[#18191c] border border-zinc-800/90 rounded-2xl p-6 sm:p-8 backdrop-blur-2xl relative z-10 shadow-2xl my-auto select-none"
           >
-            {/* Header with JARVIS Logo */}
-            <div className="flex flex-col items-center mb-6">
-              <div className="w-14 h-14 flex items-center justify-center mb-3">
-                <img src={JARVIS_LOGO_BASE64} alt="JARVIS Logo" className="w-full h-full object-contain" />
+            {/* Header with Official Logo */}
+            <div className="flex flex-col items-center mb-6 text-center">
+              <div className="mb-3 flex items-center justify-center">
+                <img src="/app-logo.png" alt="Official Logo" className="h-10 sm:h-12 max-w-[220px] object-contain select-none" />
               </div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-[0.2em] text-slate-100 uppercase text-center bg-gradient-to-r from-sky-200 via-white to-cyan-300 bg-clip-text text-transparent">
+              <h1 className="text-lg sm:text-xl font-bold tracking-[0.15em] text-zinc-100 uppercase text-center font-sans mt-1">
                 WELCOME TO JARVIS
               </h1>
-              <p className="text-[10px] font-mono tracking-[0.25em] text-[#00f3ff]/80 uppercase mt-1 text-center">
+              <p className="text-[10px] font-mono tracking-[0.2em] text-zinc-400 uppercase mt-1 text-center">
                 OPERATOR PROFILE & MEMORY CONFIGURATION
               </p>
             </div>
@@ -83,7 +84,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
               <div className="relative shrink-0 select-none">
                 <div
                   onClick={() => document.getElementById("welcome-avatar-input")?.click()}
-                  className="w-24 h-24 rounded-full border-2 border-cyan-500/40 bg-slate-900/80 hover:border-cyan-400 overflow-hidden flex items-center justify-center font-black text-slate-100 text-2xl uppercase cursor-pointer group transition-all shadow-inner"
+                  className="w-24 h-24 rounded-full border-2 border-zinc-700 bg-zinc-900 hover:border-zinc-500 overflow-hidden flex items-center justify-center font-bold text-zinc-100 text-2xl uppercase cursor-pointer group transition-all shadow-md"
                 >
                   {avatarImage ? (
                     <img src={avatarImage} alt="Profile Avatar" className="w-full h-full object-cover group-hover:scale-105 transition-transform" referrerPolicy="no-referrer" />
@@ -94,7 +95,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => document.getElementById("welcome-avatar-input")?.click()}
-                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#00f3ff] text-slate-950 flex items-center justify-center cursor-pointer hover:bg-cyan-300 active:scale-90 transition-all shadow-lg font-bold"
+                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-zinc-100 text-zinc-950 flex items-center justify-center cursor-pointer hover:bg-white active:scale-90 transition-all shadow-md font-bold border border-zinc-300"
                   title="Upload Profile Picture"
                 >
                   <Camera size={14} />
@@ -107,13 +108,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
                   onChange={handleAvatarUpload}
                 />
               </div>
-              <span className="text-[10px] font-mono text-slate-400 mt-2">TAP TO SET PROFILE PHOTO</span>
+              <span className="text-[10px] font-mono text-zinc-400 mt-2 tracking-wider">TAP TO SET PROFILE PHOTO</span>
             </div>
 
             {/* Core Memories & Personalization Inputs */}
             <div className="space-y-4 mb-6">
               <div>
-                <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mb-1 block">
+                <label className="text-[10px] font-semibold text-zinc-400 tracking-wider uppercase mb-1.5 block">
                   PREFERRED NICKNAME / CALL SIGN (NICKNAME MEMORY)
                 </label>
                 <input
@@ -121,12 +122,12 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
                   value={onboardingNickname}
                   onChange={(e) => setOnboardingNickname(e.target.value)}
                   placeholder="e.g. Boss, Captain, Sir"
-                  className="w-full bg-[#060b1b] border border-slate-800 focus:border-[#38bdf8]/60 rounded-full px-4 py-2.5 text-xs text-slate-200 placeholder:text-slate-600 outline-none transition-all"
+                  className="w-full bg-[#121316] border border-zinc-800 focus:border-zinc-600 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 outline-none transition-colors"
                 />
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mb-1 block">
+                <label className="text-[10px] font-semibold text-zinc-400 tracking-wider uppercase mb-1.5 block">
                   PROFESSION / ROLE (OCCUPATION MEMORY)
                 </label>
                 <input
@@ -134,12 +135,12 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
                   value={onboardingOccupation}
                   onChange={(e) => setOnboardingOccupation(e.target.value)}
                   placeholder="e.g. AI Researcher, Developer, Engineer"
-                  className="w-full bg-[#060b1b] border border-slate-800 focus:border-[#38bdf8]/60 rounded-full px-4 py-2.5 text-xs text-slate-200 placeholder:text-slate-600 outline-none transition-all"
+                  className="w-full bg-[#121316] border border-zinc-800 focus:border-zinc-600 rounded-xl px-4 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 outline-none transition-colors"
                 />
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mb-1 block">
+                <label className="text-[10px] font-semibold text-zinc-400 tracking-wider uppercase mb-1.5 block">
                   MORE ABOUT YOU (LONG-TERM MEMORY)
                 </label>
                 <textarea
@@ -147,7 +148,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
                   onChange={(e) => setOnboardingAbout(e.target.value)}
                   placeholder="Share any background, preferences, or goals for Jarvis to keep in memory..."
                   rows={2}
-                  className="w-full bg-[#060b1b] border border-slate-800 focus:border-[#38bdf8]/60 rounded-2xl p-3 text-xs text-slate-200 placeholder:text-slate-600 outline-none transition-all resize-none"
+                  className="w-full bg-[#121316] border border-zinc-800 focus:border-zinc-600 rounded-xl p-3 text-xs text-zinc-100 placeholder:text-zinc-600 outline-none transition-colors resize-none"
                 />
               </div>
             </div>
@@ -166,9 +167,12 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
                   if (onboardingAbout.trim()) setMoreAboutUser(finalAbout);
 
                   try {
-                    localStorage.setItem("jarvis_nickname_memory", finalNick);
-                    localStorage.setItem("jarvis_occupation_memory", finalOcc);
-                    localStorage.setItem("jarvis_more_about_user", finalAbout);
+                    const uid = auth?.currentUser?.uid;
+                    if (uid) {
+                      localStorage.setItem(`jarvis_nickname_memory_${uid}`, finalNick);
+                      localStorage.setItem(`jarvis_occupation_memory_${uid}`, finalOcc);
+                      localStorage.setItem(`jarvis_more_about_user_${uid}`, finalAbout);
+                    }
                   } catch (_) {}
 
                   // Sync to cloud
@@ -185,7 +189,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
 
                   setShowWelcomeOnboarding(false);
                 }}
-                className="w-full cursor-pointer bg-gradient-to-r from-[#38bdf8] via-[#3b82f6] to-[#2563eb] hover:from-[#60a5fa] hover:to-[#1d4ed8] text-white py-3 rounded-full text-xs font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-lg"
+                className="w-full cursor-pointer bg-zinc-100 hover:bg-white text-zinc-950 py-3 rounded-xl text-xs font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.99]"
               >
                 <Check size={15} />
                 <span>SAVE & ENTER JARVIS</span>
@@ -196,13 +200,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = React.memo(({
                 onClick={() => {
                   setShowWelcomeOnboarding(false);
                 }}
-                className="w-full cursor-pointer bg-transparent hover:bg-slate-800/40 text-slate-400 hover:text-slate-200 py-2.5 rounded-full text-xs font-bold tracking-wider uppercase transition-all"
+                className="w-full cursor-pointer bg-transparent hover:bg-zinc-800/60 text-zinc-400 hover:text-zinc-200 py-2.5 rounded-xl text-xs font-semibold tracking-wider uppercase transition-colors"
               >
                 Skip for now
               </button>
             </div>
 
-            <p className="text-[10px] font-mono text-slate-500 text-center mt-3">
+            <p className="text-[10px] font-mono text-zinc-500 text-center mt-3">
               You can always update your profile & memories later in Settings.
             </p>
           </motion.div>

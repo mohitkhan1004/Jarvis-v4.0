@@ -1,7 +1,19 @@
-import React, { useState, useRef, MutableRefObject, RefObject, Dispatch, SetStateAction, useEffect, useCallback, useMemo } from 'react';
-import { Message } from '../types';
+import React, {
+  useState,
+  useRef,
+  MutableRefObject,
+  RefObject,
+  Dispatch,
+  SetStateAction,
+  useEffect,
+  useCallback,
+  useMemo,
+} from "react";
+import { Message } from "../types";
+import { auth } from "../firebase";
 
-const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+const SpeechRecognition =
+  (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
 const cleanMarketingAndMarkdown = (text: string): string => {
   let cleaned = text;
@@ -13,7 +25,7 @@ const cleanMarketingAndMarkdown = (text: string): string => {
   cleaned = cleaned.replace(/\[System:[^\]]+\]/gi, "");
   cleaned = cleaned.replace(/\s+/g, " ").trim();
   return cleaned;
-}
+};
 
 const replaceEmojisWithWords = (text: string): string => {
   const emojiMap: { [key: string]: string } = {
@@ -65,7 +77,7 @@ const replaceEmojisWithWords = (text: string): string => {
     "⏳": " hourglass ",
     "⏱️": " stopwatch ",
     "📈": " chart ",
-    "📅": " calendar "
+    "📅": " calendar ",
   };
 
   let newText = text;
@@ -73,9 +85,7 @@ const replaceEmojisWithWords = (text: string): string => {
     newText = newText.replaceAll(emoji, word);
   });
   return newText;
-}
-
-
+};
 
 export interface UseVoiceEngineProps {
   setMessages: Dispatch<SetStateAction<Message[]>>;
@@ -93,12 +103,30 @@ export interface UseVoiceEngineProps {
   setApiQuotaExceeded: Dispatch<SetStateAction<boolean>>;
   showToast: (msg: string) => void;
   setFaceEmotion: Dispatch<SetStateAction<string>>;
-  setFaceStatus: Dispatch<SetStateAction<"idle" | "listening" | "processing" | "speaking" | "sleeping" | "thinking">>;
-  handleSendMessage: (text: string, attachment?: string | null, type?: string | null) => Promise<void>;
-  _handleSendMessageInternal: (text: string, attachment?: string | null, type?: string | null) => Promise<void>;
+  setFaceStatus: Dispatch<
+    SetStateAction<
+      | "idle"
+      | "listening"
+      | "processing"
+      | "speaking"
+      | "sleeping"
+      | "thinking"
+      | "off"
+    >
+  >;
+  handleSendMessage: (
+    text: string,
+    attachment?: string | null,
+    type?: string | null,
+  ) => Promise<void>;
+  _handleSendMessageInternal: (
+    text: string,
+    attachment?: string | null,
+    type?: string | null,
+  ) => Promise<void>;
   updateAndSyncChatHistory: (updater: (prev: any[]) => any[]) => void;
   fetchWithApiKeyPool: (url: string, bodyData: any) => Promise<Response>;
-  
+
   voiceEngine: "native" | "server";
   googleVoiceName: string;
   selectedVoiceName: string;
@@ -118,9 +146,11 @@ export interface UseVoiceEngineProps {
   isChatMicRecording: boolean;
   isTranscribeRecording: boolean;
   setIsTranscribeRecording: (val: boolean) => void;
-  setTranscribeAudioLevels: (val: number[] | ((prev: number[]) => number[])) => void;
-  transcribeStatus: 'idle' | 'recording' | 'transcribing';
-  setTranscribeStatus: (val: 'idle' | 'recording' | 'transcribing') => void;
+  setTranscribeAudioLevels: (
+    val: number[] | ((prev: number[]) => number[]),
+  ) => void;
+  transcribeStatus: "idle" | "recording" | "transcribing";
+  setTranscribeStatus: (val: "idle" | "recording" | "transcribing") => void;
   transcribeAudioLevels: number[];
   setIsChatMicRecording: Dispatch<SetStateAction<boolean>>;
   showLiveCaption: boolean;
@@ -137,6 +167,8 @@ export interface UseVoiceEngineProps {
   gmail: string;
   usernameRef: React.MutableRefObject<string>;
   username: string;
+  userLocation?: any;
+  syncGeolocation?: () => Promise<void>;
   getJarvisSystemPrompt: (base?: string, isPdf?: boolean) => string;
   getLanguageMandatePrompt: (lang?: string, isSpeech?: boolean) => string;
   isReferenceMemoriesRef: React.MutableRefObject<boolean>;
@@ -145,29 +177,109 @@ export interface UseVoiceEngineProps {
   lastExtractedMemoryRef: React.MutableRefObject<string | null>;
   detectEmotionFromText: (text: string) => string;
   executeLocalCommand: (text: string, isFromVoice?: boolean) => boolean;
+  onLiveTranscriptsCompleted?: (transcripts: Message[]) => void;
+  scheduledTasks?: any[];
+  onScheduledTaskCreated?: (task: any) => void;
+  onMemoryCreated?: (memoryText: string) => void;
 }
 
 export function useVoiceEngine(props: UseVoiceEngineProps) {
   const {
-    messages, activeSessionId, geminiKey, setApiQuotaExceeded,
-    showToast, setFaceEmotion, setFaceStatus, handleSendMessage, _handleSendMessageInternal,
-    updateAndSyncChatHistory, fetchWithApiKeyPool, voiceEngine, googleVoiceName, selectedVoiceName, setSelectedVoiceName,
-    voiceRate, voicePitch, jarvisVolumePreset, voiceLanguage, textLanguage, isMuted,
-    voiceMessages, setVoiceMessages, isVoiceActive, setIsVoiceActive,  isLiveVoiceActive, setIsLiveVoiceActive, isChatMicRecording, transcribeStatus, setTranscribeStatus, transcribeAudioLevels, setTranscribeAudioLevels, isTranscribeRecording, setIsTranscribeRecording,
-    setIsChatMicRecording, showLiveCaption, activeChatMode,
-    baseStyleTone, customInstructions, nicknameMemory, occupationMemory, moreAboutUser, jarvisToneRef,
-    jarvisTone, auth, gmail, usernameRef, username, getJarvisSystemPrompt, getLanguageMandatePrompt,
-    setMessages, inputText, setInputText, setIsMuted, cameraStreamRef, screenStreamRef, setIsCameraActive, setIsScreenSharing, isReferenceMemoriesRef, jarvisMemoriesRef, processAndStripBehaviorUpdates, lastExtractedMemoryRef,
-    detectEmotionFromText, executeLocalCommand
+    messages,
+    activeSessionId,
+    geminiKey,
+    setApiQuotaExceeded,
+    showToast,
+    setFaceEmotion,
+    setFaceStatus,
+    handleSendMessage,
+    _handleSendMessageInternal,
+    updateAndSyncChatHistory,
+    fetchWithApiKeyPool,
+    voiceEngine,
+    googleVoiceName,
+    selectedVoiceName,
+    setSelectedVoiceName,
+    voiceRate,
+    voicePitch,
+    jarvisVolumePreset,
+    voiceLanguage,
+    textLanguage,
+    isMuted,
+    voiceMessages,
+    setVoiceMessages,
+    isVoiceActive,
+    setIsVoiceActive,
+    isLiveVoiceActive,
+    setIsLiveVoiceActive,
+    isChatMicRecording,
+    transcribeStatus,
+    setTranscribeStatus,
+    transcribeAudioLevels,
+    setTranscribeAudioLevels,
+    isTranscribeRecording,
+    setIsTranscribeRecording,
+    setIsChatMicRecording,
+    showLiveCaption,
+    activeChatMode,
+    baseStyleTone,
+    customInstructions,
+    nicknameMemory,
+    occupationMemory,
+    moreAboutUser,
+    jarvisToneRef,
+    jarvisTone,
+    auth,
+    gmail,
+    usernameRef,
+    username,
+    getJarvisSystemPrompt,
+    getLanguageMandatePrompt,
+    userLocation,
+    syncGeolocation,
+    setMessages,
+    inputText,
+    setInputText,
+    setIsMuted,
+    cameraStreamRef,
+    screenStreamRef,
+    setIsCameraActive,
+    setIsScreenSharing,
+    isReferenceMemoriesRef,
+    jarvisMemoriesRef,
+    processAndStripBehaviorUpdates,
+    lastExtractedMemoryRef,
+    detectEmotionFromText,
+    executeLocalCommand,
+    onLiveTranscriptsCompleted,
+    scheduledTasks,
+    onScheduledTaskCreated,
+    onMemoryCreated,
   } = props;
+
+  const onMemoryCreatedRef = useRef(onMemoryCreated);
+  useEffect(() => {
+    onMemoryCreatedRef.current = onMemoryCreated;
+  }, [onMemoryCreated]);
+
+  const scheduledTasksRef = useRef(scheduledTasks);
+  useEffect(() => {
+    scheduledTasksRef.current = scheduledTasks;
+  }, [scheduledTasks]);
+
+  const onScheduledTaskCreatedRef = useRef(onScheduledTaskCreated);
+  useEffect(() => {
+    onScheduledTaskCreatedRef.current = onScheduledTaskCreated;
+  }, [onScheduledTaskCreated]);
 
   const persistentAudioContextRef = useRef<AudioContext | null>(null);
   const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const [systemVoices,
-    
-     setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [previewVoiceId, setPreviewVoiceId] = useState<string | null>(null);
-  const voiceAudioSourceRef = useRef<{ source: AudioBufferSourceNode; context: AudioContext } | null>(null);
+  const voiceAudioSourceRef = useRef<{
+    source: AudioBufferSourceNode;
+    context: AudioContext;
+  } | null>(null);
   const googleVoiceNameRef = useRef(googleVoiceName);
   const geminiKeyRef = useRef(geminiKey);
   const isSpeechRecognitionRunningRef = useRef(false);
@@ -181,23 +293,58 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
   const jarvisVolumePresetRef = useRef(jarvisVolumePreset);
   const faceStatusRef = useRef<any>(null);
   const currentScreenRef = useRef<any>("homepage");
+  const userLocationRef = useRef<any>(userLocation);
+
+  useEffect(() => {
+    userLocationRef.current = userLocation;
+    // Real-time dynamic location broadcast to active Gemini Live session
+    if (
+      liveVoiceWsRef.current &&
+      liveVoiceWsRef.current.readyState === WebSocket.OPEN &&
+      userLocation
+    ) {
+      try {
+        console.log(
+          "[Live Voice] Broadcasting live GPS location update to active session:",
+          userLocation.address || `${userLocation.lat}, ${userLocation.lng}`,
+        );
+        liveVoiceWsRef.current.send(
+          JSON.stringify({
+            type: "live_update_location",
+            location: userLocation,
+          }),
+        );
+      } catch (_) {}
+    }
+  }, [userLocation]);
   const recognitionRef = useRef<any>(null);
   const wakeWordRecognitionRef = useRef<any>(null);
   const liveVideoTimerRef = useRef<any>(null);
-  
+
   const [voiceTranscript, setVoiceTranscript] = useState("");
-  
-  const [liveCaption, setLiveCaption] = useState<any>({ speaker: "idle", text: "" });
-  const [isLiveSearchEnabled, setIsLiveSearchEnabled] = useState(false);
-  const isLiveSearchEnabledRef = useRef(false);
+
+  const [liveCaption, setLiveCaption] = useState<any>({
+    speaker: "idle",
+    text: "",
+  });
+  const [liveActiveModel, setLiveActiveModel] =
+    useState<string>("gemini-3.8-live");
+  const [isLiveFallbackActive, setIsLiveFallbackActive] =
+    useState<boolean>(false);
+  const wakeLockRef = useRef<any>(null);
+  const [isLiveSearchEnabled, setIsLiveSearchEnabled] = useState(true);
+  const isLiveSearchEnabledRef = useRef(true);
 
   const toggleLiveWebSearch = useCallback(() => {
     const newState = !isLiveSearchEnabledRef.current;
     setIsLiveSearchEnabled(newState);
     isLiveSearchEnabledRef.current = newState;
-    
+
     // If live voice is active, restart the session to apply the new setting
-    if (liveVoiceWsRef.current && liveVoiceWsRef.current.readyState === WebSocket.OPEN) {
+    if (
+      liveVoiceWsRef.current &&
+      liveVoiceWsRef.current.readyState === WebSocket.OPEN
+    ) {
       // Pass isReconnect = true to prevent unmounting the UI
       stopLiveVoiceSession(true);
       // Wait a moment for teardown before reconnecting
@@ -220,12 +367,23 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
   const prevVoiceMessagesRef = useRef<Message[]>(voiceMessages);
   const wsRef = useRef<any>(null);
 
+  // Live session transcript buffering for automatic injection into active chat history
+  const liveSessionTurnsRef = useRef<Message[]>([]);
+  const currentLiveUserTextRef = useRef<string>("");
+  const currentLiveModelTextRef = useRef<string>("");
+  const liveActiveModelRef = useRef<string>("gemini-3.8-live");
+
+  useEffect(() => {
+    liveActiveModelRef.current = liveActiveModel;
+  }, [liveActiveModel]);
 
   // Global voice cleanup
   useEffect(() => {
     return () => {
-      if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
-      if (liveMicStreamRef.current) liveMicStreamRef.current.getTracks().forEach(t => t.stop());
+      if (speechSilenceTimerRef.current)
+        clearTimeout(speechSilenceTimerRef.current);
+      if (liveMicStreamRef.current)
+        liveMicStreamRef.current.getTracks().forEach((t) => t.stop());
       if (liveVoiceWsRef.current) liveVoiceWsRef.current.close();
     };
   }, []);
@@ -233,8 +391,6 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
   useEffect(() => {
     googleVoiceNameRef.current = googleVoiceName;
   }, [googleVoiceName]);
-
-
 
   useEffect(() => {
     isVoiceActiveRef.current = isVoiceActive;
@@ -273,18 +429,18 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         wakeWordRecognitionRef.current.stop();
       } catch (_) {}
     }
-  }
+  };
 
   const float32ToPCM16 = (float32Array: Float32Array): ArrayBuffer => {
     const buffer = new ArrayBuffer(float32Array.length * 2);
     const view = new DataView(buffer);
     for (let i = 0; i < float32Array.length; i++) {
       let s = Math.max(-1, Math.min(1, float32Array[i]));
-      const val = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      const val = s < 0 ? s * 0x8000 : s * 0x7fff;
       view.setInt16(i * 2, val, true);
     }
     return buffer;
-  }
+  };
 
   const arrayBufferToBase64 = (buffer: ArrayBuffer): string => {
     let binary = "";
@@ -294,7 +450,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       binary += String.fromCharCode(bytes[i]);
     }
     return window.btoa(binary);
-  }
+  };
 
   const base64ToArrayBuffer = (base64: string): ArrayBuffer => {
     const binaryString = window.atob(base64);
@@ -304,13 +460,14 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       bytes[i] = binaryString.charCodeAt(i);
     }
     return bytes.buffer;
-  }
+  };
 
   const playAudioData = (base64String: string) => {
     try {
       if (isMuted) return;
       const bytesBuffer = base64ToArrayBuffer(base64String);
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
       let context = persistentAudioContextRef.current;
       if (!context || context.state === "closed") {
@@ -335,7 +492,10 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       audioBuffer.getChannelData(0).set(float32Data);
 
       // Create analyser for live robotic mouth lip-sync
-      if (!liveAnalyserRef.current || liveAnalyserRef.current.context !== context) {
+      if (
+        !liveAnalyserRef.current ||
+        liveAnalyserRef.current.context !== context
+      ) {
         const analyser = context.createAnalyser();
         analyser.fftSize = 64;
         analyser.connect(context.destination);
@@ -365,7 +525,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         const dataArray = new Uint8Array(bufferLength);
         const tickVolume = () => {
           if (activeAudioSourcesRef.current.length === 0) {
-            window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
+            window.dispatchEvent(
+              new CustomEvent("jarvis-speech-volume", {
+                detail: { volume: 0 },
+              }),
+            );
             liveAnimFrameRef.current = null;
             return;
           }
@@ -376,17 +540,23 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
           }
           const average = total / bufferLength;
           const volume = Math.min(1, average / 110);
-          window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume } }));
+          window.dispatchEvent(
+            new CustomEvent("jarvis-speech-volume", { detail: { volume } }),
+          );
           liveAnimFrameRef.current = requestAnimationFrame(tickVolume);
         };
         liveAnimFrameRef.current = requestAnimationFrame(tickVolume);
       }
 
       source.onended = () => {
-        activeAudioSourcesRef.current = activeAudioSourcesRef.current.filter(s => s !== source);
+        activeAudioSourcesRef.current = activeAudioSourcesRef.current.filter(
+          (s) => s !== source,
+        );
         if (activeAudioSourcesRef.current.length === 0) {
           setFaceStatus("listening");
-          window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
+          window.dispatchEvent(
+            new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }),
+          );
           if (liveAnimFrameRef.current) {
             cancelAnimationFrame(liveAnimFrameRef.current);
             liveAnimFrameRef.current = null;
@@ -396,10 +566,10 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     } catch (e) {
       console.warn("playAudioData error:", e);
     }
-  }
+  };
 
   const stopLiveVoiceAudioPlayback = () => {
-    activeAudioSourcesRef.current.forEach(source => {
+    activeAudioSourcesRef.current.forEach((source) => {
       try {
         source.stop();
       } catch (_) {}
@@ -410,11 +580,16 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       cancelAnimationFrame(liveAnimFrameRef.current);
       liveAnimFrameRef.current = null;
     }
-    window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
+    window.dispatchEvent(
+      new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }),
+    );
     setFaceStatus("listening");
-  }
+  };
 
-  const downsampleTo16k = (input: Float32Array, inputSampleRate: number): Float32Array => {
+  const downsampleTo16k = (
+    input: Float32Array,
+    inputSampleRate: number,
+  ): Float32Array => {
     if (inputSampleRate === 16000) return input;
     const ratio = inputSampleRate / 16000;
     const newLength = Math.round(input.length / ratio);
@@ -434,13 +609,21 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       offsetInput = nextOffsetInput;
     }
     return result;
-  }
+  };
 
   const startLiveMicCapture = async (ws: WebSocket) => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       liveMicStreamRef.current = stream;
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       const inputAudioCtx = new AudioCtx();
       liveMicContextRef.current = inputAudioCtx;
       const actualSampleRate = inputAudioCtx.sampleRate || 44100;
@@ -452,7 +635,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       processor.connect(inputAudioCtx.destination);
       processor.onaudioprocess = (e: any) => {
         const float32Data = e.inputBuffer.getChannelData(0);
-        
+
         // Calculate mic volume for FluidOrb
         let sum = 0;
         for (let i = 0; i < float32Data.length; i++) {
@@ -460,7 +643,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         }
         const rms = Math.sqrt(sum / float32Data.length);
         const micVolume = Math.min(rms * 1500, 100); // Scale up RMS
-        window.dispatchEvent(new CustomEvent("jarvis-mic-volume", { detail: { volume: micVolume } }));
+        window.dispatchEvent(
+          new CustomEvent("jarvis-mic-volume", {
+            detail: { volume: micVolume },
+          }),
+        );
 
         if (ws.readyState !== WebSocket.OPEN) return;
         const resampled = downsampleTo16k(float32Data, actualSampleRate);
@@ -468,11 +655,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         const base64Pcm = arrayBufferToBase64(pcm16Buffer);
         const payload = {
           type: "live_audio_input",
-          audio: base64Pcm
+          audio: base64Pcm,
         };
         ws.send(JSON.stringify(payload));
       };
-      
+
       setIsLiveVoiceActive(true);
       setIsVoiceActive(true);
       setFaceStatus("listening");
@@ -482,78 +669,250 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       setIsVoiceActive(false);
       setFaceStatus("idle");
     }
-  }
+  };
 
   const startLiveVoiceSession = async () => {
     try {
+      // Screen WakeLock for Android prevents device from sleeping during active Live voice sessions
+      if ("wakeLock" in navigator && !wakeLockRef.current) {
+        try {
+          wakeLockRef.current = await (navigator as any).wakeLock.request(
+            "screen",
+          );
+        } catch (_) {}
+      }
+
+      // Check and refresh live GPS location if available
+      if (
+        syncGeolocation &&
+        (!userLocationRef.current || !userLocationRef.current.granted)
+      ) {
+        syncGeolocation().catch(() => {});
+      }
+
       const activeKey = geminiKeyRef.current || "";
-      const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`);
+      const ws = new WebSocket(
+        `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws`,
+      );
       liveVoiceWsRef.current = ws;
-      
-      ws.onopen = () => {
+
+      ws.onopen = async () => {
         setIsLiveVoiceActive(true);
         setIsVoiceActive(true);
         setFaceStatus("listening");
         setLiveCaption({ speaker: "idle", text: "" });
-        ws.send(JSON.stringify({ 
-          type: "live_start", 
-          apiKey: activeKey,
-          voiceName: googleVoiceNameRef.current || "Zephyr",
-          systemPrompt: getJarvisSystemPrompt(),
-          webSearchEnabled: isLiveSearchEnabledRef.current
-        }));
+        // Clear previous live session turn buffer
+        liveSessionTurnsRef.current = [];
+        currentLiveUserTextRef.current = "";
+        currentLiveModelTextRef.current = "";
+
+        const idToken = auth?.currentUser ? await auth.currentUser.getIdToken() : "";
+
+        ws.send(
+          JSON.stringify({
+            type: "live_start",
+            token: idToken,
+            apiKey: activeKey,
+            voiceName: googleVoiceNameRef.current || "Zephyr",
+            systemPrompt: getJarvisSystemPrompt(undefined, true),
+            location: userLocationRef.current || userLocation,
+            scheduledTasks: scheduledTasksRef.current || [],
+            webSearchEnabled: isLiveSearchEnabledRef.current,
+          }),
+        );
         startLiveMicCapture(ws);
       };
-      
+
       ws.onmessage = async (evt) => {
         try {
           const data = JSON.parse(evt.data);
           if (data.type === "live_audio_output" && data.audio) {
-             playAudioData(data.audio);
-             setFaceStatus("speaking");
+            playAudioData(data.audio);
+            setFaceStatus("speaking");
           } else if (data.type === "live_user_transcription" && data.text) {
-             setLiveCaption({
-               speaker: "user",
-               text: data.text
-             });
-             setFaceEmotion(detectEmotionFromText(data.text));
-             setFaceStatus("listening");
+            // If Jarvis was previously speaking, flush Jarvis turn into session buffer
+            if (currentLiveModelTextRef.current.trim()) {
+              liveSessionTurnsRef.current.push({
+                id:
+                  "live-jrv-" +
+                  Date.now() +
+                  "-" +
+                  Math.random().toString(36).substring(2, 7),
+                sender: "jarvis",
+                text: currentLiveModelTextRef.current.trim(),
+                timestamp: new Date().toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+                createdAt: Date.now(),
+                modelUsed: liveActiveModelRef.current || "gemini-3.8-live",
+                isLiveTranscript: true,
+              });
+              currentLiveModelTextRef.current = "";
+            }
+
+            currentLiveUserTextRef.current = data.text.trim();
+            setLiveCaption({
+              speaker: "user",
+              text: data.text,
+            });
+            setFaceEmotion(detectEmotionFromText(data.text));
+            setFaceStatus("listening");
           } else if (data.type === "live_model_transcription" && data.text) {
-             setLiveCaption(prev => {
-               const newText = prev.speaker === "jarvis" ? (prev.text + " " + data.text).trim() : data.text;
-               setFaceEmotion(detectEmotionFromText(newText));
-               return { speaker: "jarvis", text: newText };
-             });
-             setFaceStatus("speaking");
+            // If user was previously speaking, flush user turn into session buffer
+            if (currentLiveUserTextRef.current.trim()) {
+              liveSessionTurnsRef.current.push({
+                id:
+                  "live-usr-" +
+                  Date.now() +
+                  "-" +
+                  Math.random().toString(36).substring(2, 7),
+                sender: "user",
+                text: currentLiveUserTextRef.current.trim(),
+                timestamp: new Date().toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+                createdAt: Date.now(),
+                isLiveTranscript: true,
+              });
+              currentLiveUserTextRef.current = "";
+            }
+
+            setLiveCaption((prev) => {
+              const newText =
+                prev.speaker === "jarvis"
+                  ? (prev.text + " " + data.text).trim()
+                  : data.text.trim();
+              currentLiveModelTextRef.current = newText;
+              setFaceEmotion(detectEmotionFromText(newText));
+              return { speaker: "jarvis", text: newText };
+            });
+            setFaceStatus("speaking");
           } else if (data.type === "live_text_output" && data.text) {
-             // This is the model's internal thought process before speaking
-             setFaceStatus("thinking");
+            // This is the model's internal thought process before speaking
+            setFaceStatus("thinking");
           } else if (data.type === "live_interrupted") {
-             stopLiveVoiceAudioPlayback();
-             setLiveCaption({ speaker: "idle", text: "" });
-             setFaceEmotion("normal");
-             setFaceStatus("listening");
+            stopLiveVoiceAudioPlayback();
+            if (currentLiveModelTextRef.current.trim()) {
+              liveSessionTurnsRef.current.push({
+                id:
+                  "live-jrv-" +
+                  Date.now() +
+                  "-" +
+                  Math.random().toString(36).substring(2, 7),
+                sender: "jarvis",
+                text: currentLiveModelTextRef.current.trim(),
+                timestamp: new Date().toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+                createdAt: Date.now(),
+                modelUsed: liveActiveModelRef.current || "gemini-3.8-live",
+                isLiveTranscript: true,
+              });
+              currentLiveModelTextRef.current = "";
+            }
+            setLiveCaption({ speaker: "idle", text: "" });
+            setFaceEmotion("normal");
+            setFaceStatus("listening");
+          } else if (data.type === "live_turn_complete") {
+            if (currentLiveModelTextRef.current.trim()) {
+              liveSessionTurnsRef.current.push({
+                id:
+                  "live-jrv-" +
+                  Date.now() +
+                  "-" +
+                  Math.random().toString(36).substring(2, 7),
+                sender: "jarvis",
+                text: currentLiveModelTextRef.current.trim(),
+                timestamp: new Date().toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+                createdAt: Date.now(),
+                modelUsed: liveActiveModelRef.current || "gemini-3.8-live",
+                isLiveTranscript: true,
+              });
+              currentLiveModelTextRef.current = "";
+            }
+          } else if (data.type === "live_fallback_switching") {
+            // Immediately turn the Orb off during model fallback switch
+            console.log(
+              "[Live Voice] Switching to fallback model:",
+              data.toModel,
+            );
+            setIsLiveFallbackActive(true);
+            setFaceStatus("off");
+            showToast(
+              data.message || "Switching to Gemini 3.1 Flash Live Preview...",
+            );
           } else if (data.type === "live_fallback_active") {
-             showToast("Switched to fallback mode (Search off) for stability.");
+            setIsLiveFallbackActive(true);
+            if (data.model) setLiveActiveModel(data.model);
+            // Turn Orb back on and listen
+            setFaceStatus("listening");
+            showToast(
+              data.message || "Connected to Gemini 3.1 Live Preview fallback.",
+            );
+          } else if (data.type === "live_search_executing") {
+            console.log(
+              "[Live Voice] Real-time DuckDuckGo search executing for:",
+              data.query,
+            );
+          } else if (data.type === "live_search_sources") {
+            console.log(
+              "[Live Voice] Real-time search sources received:",
+              data.sources,
+            );
+          } else if (data.type === "live_scheduled_task_created") {
+            console.log(
+              "[Live Voice] Live task scheduled via tool call:",
+              data.task,
+            );
+            if (onScheduledTaskCreatedRef.current && data.task) {
+              onScheduledTaskCreatedRef.current(data.task);
+            }
+            showToast(`⏰ Scheduled: ${data.task.title || "Task saved"}`); } else if (data.type === "live_memory_created") { console.log("[Live Voice] Live memory saved via tool call:", data.memoryText); if (onMemoryCreatedRef.current && data.memoryText) { onMemoryCreatedRef.current(data.memoryText); } showToast(`🧠 Saved to Memory: ${data.memoryText}`);
           } else if (data.type === "live_grounding_metadata") {
-             // We can log or store grounding data if needed
-             console.log("Live grounding data received:", data.metadata);
+            // We can log or store grounding data if needed
+            console.log("Live grounding data received:", data.metadata);
           } else if (data.type === "live_error") {
-             console.warn("Live session status notice from server:", data.message);
-             stopLiveVoiceSession();
-             let msgStr = typeof data.message === "string" ? data.message : JSON.stringify(data.message);
-             if (msgStr === "{}" || !msgStr) msgStr = "Live connection error. Please try again.";
-             const cleanMsg = msgStr.includes("API_KEY_MISSING") 
-               ? "Please add your Gemini API key in Settings to activate real-time Live Voice."
-               : msgStr;
-             showToast(cleanMsg);
+            console.warn(
+              "Live session status notice from server:",
+              data.message,
+            );
+            if (!data.isRecoverable) {
+              stopLiveVoiceSession();
+              let msgStr =
+                typeof data.message === "string"
+                  ? data.message
+                  : JSON.stringify(data.message);
+              if (msgStr === "{}" || !msgStr)
+                msgStr = "Live connection error. Please try again.";
+              const cleanMsg = msgStr.includes("API_KEY_MISSING")
+                ? "Please add your Gemini API key in Settings to activate real-time Live Voice."
+                : msgStr;
+              showToast(cleanMsg);
+            }
           } else if (data.type === "live_closed") {
-             console.log("[Live Voice] Session closed by server.");
-             stopLiveVoiceSession();
+            console.log("[Live Voice] Session closed by server.");
+            stopLiveVoiceSession();
           } else if (data.type === "live_connected") {
-             console.log("[Live Voice] Real-time session linked successfully.");
+            if (data.model) {
+              setLiveActiveModel(data.model);
+            }
+            if (data.isFallback) {
+              setIsLiveFallbackActive(true);
+            } else {
+              setIsLiveFallbackActive(false);
+            }
+            setFaceStatus("listening");
+            console.log(
+              `[Live Voice] Real-time session linked successfully on model: ${data.model}`,
+            );
           }
-        } catch(e){}
+        } catch (e) {}
       };
       ws.onerror = (err) => {
         console.error("Live Voice WS Error", err);
@@ -562,16 +921,25 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       ws.onclose = () => {
         stopLiveVoiceSession();
       };
-    } catch(err) {
+    } catch (err) {
       console.error(err);
       stopLiveVoiceSession();
     }
-  }
+  };
 
   const stopLiveVoiceSession = (isReconnect: boolean = false) => {
+    // Release Android screen wake lock
+    if (wakeLockRef.current) {
+      try {
+        wakeLockRef.current.release();
+      } catch (_) {}
+      wakeLockRef.current = null;
+    }
+    setIsLiveFallbackActive(false);
+    setLiveActiveModel("gemini-3.8-live");
     setLiveCaption({ speaker: "idle", text: "" });
     if (liveMicStreamRef.current) {
-      liveMicStreamRef.current.getTracks().forEach(t => t.stop());
+      liveMicStreamRef.current.getTracks().forEach((t) => t.stop());
       liveMicStreamRef.current = null;
     }
     if (liveMicSourceRef.current) {
@@ -587,11 +955,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       liveMicContextRef.current = null;
     }
     if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
       cameraStreamRef.current = null;
     }
     if (screenStreamRef.current) {
-      screenStreamRef.current.getTracks().forEach(t => t.stop());
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
     }
     setIsCameraActive(false);
@@ -611,13 +979,81 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       liveVoiceWsRef.current.close();
       liveVoiceWsRef.current = null;
     }
+
+    // Flush any pending turn text at session stop
+    if (currentLiveUserTextRef.current.trim()) {
+      liveSessionTurnsRef.current.push({
+        id:
+          "live-usr-" +
+          Date.now() +
+          "-" +
+          Math.random().toString(36).substring(2, 7),
+        sender: "user",
+        text: currentLiveUserTextRef.current.trim(),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        createdAt: Date.now(),
+        isLiveTranscript: true,
+      });
+      currentLiveUserTextRef.current = "";
+    }
+    if (currentLiveModelTextRef.current.trim()) {
+      liveSessionTurnsRef.current.push({
+        id:
+          "live-jrv-" +
+          Date.now() +
+          "-" +
+          Math.random().toString(36).substring(2, 7),
+        sender: "jarvis",
+        text: currentLiveModelTextRef.current.trim(),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        createdAt: Date.now(),
+        modelUsed: liveActiveModelRef.current || "gemini-3.8-live",
+        isLiveTranscript: true,
+      });
+      currentLiveModelTextRef.current = "";
+    }
+
+    // Deliver buffered live turns to active chat history and cloud storage
+    if (!isReconnect && liveSessionTurnsRef.current.length > 0) {
+      const finishedTurns = [...liveSessionTurnsRef.current];
+      liveSessionTurnsRef.current = [];
+
+      if (onLiveTranscriptsCompleted) {
+        onLiveTranscriptsCompleted(finishedTurns);
+      } else {
+        setMessages((prev) => [...prev, ...finishedTurns]);
+        if (activeSessionId) {
+          updateAndSyncChatHistory((prev) => {
+            return (prev || []).map((item) => {
+              if (item.id === activeSessionId) {
+                const existingMsgs = item.messages || [];
+                return {
+                  ...item,
+                  messages: [...existingMsgs, ...finishedTurns],
+                  timestamp: Date.now(),
+                  actualTs: Date.now(),
+                };
+              }
+              return item;
+            });
+          });
+        }
+      }
+    }
+
     if (!isReconnect) {
       setIsLiveVoiceActive(false);
       setIsVoiceActive(false);
       setFaceStatus("idle");
       setIsMuted(false);
     }
-  }
+  };
 
   const initializeSpeechRecognition = () => {
     if (!SpeechRecognition) {
@@ -627,7 +1063,15 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       const rec = new SpeechRecognition();
       rec.continuous = false; // continuous=false is significantly more stable and low-latency on mobile/Safari/Chrome
       rec.interimResults = true;
-      rec.lang = voiceLanguageRef.current === "Bengali" || voiceLanguageRef.current === "Benglish" ? "bn-IN" : voiceLanguageRef.current === "Hindi" ? "hi-IN" : voiceLanguageRef.current === "Mix" ? (navigator.language || "en-US") : "en-US";
+      rec.lang =
+        voiceLanguageRef.current === "Bengali" ||
+        voiceLanguageRef.current === "Benglish"
+          ? "bn-IN"
+          : voiceLanguageRef.current === "Hindi"
+            ? "hi-IN"
+            : voiceLanguageRef.current === "Mix"
+              ? navigator.language || "en-US"
+              : "en-US";
 
       rec.onstart = () => {
         setFaceStatus("listening");
@@ -644,7 +1088,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
 
       rec.onresult = (event: any) => {
         // 1. Interruption Check: If JARVIS is speaking and any non-empty speech is detected, stop JARVIS instantly!
-        const isJarvisSpeaking = (voiceAudioSourceRef.current !== null) || (typeof window !== "undefined" && window.speechSynthesis && window.speechSynthesis.speaking);
+        const isJarvisSpeaking =
+          voiceAudioSourceRef.current !== null ||
+          (typeof window !== "undefined" &&
+            window.speechSynthesis &&
+            window.speechSynthesis.speaking);
         if (isJarvisSpeaking) {
           let detectedSpeechInInterim = false;
           for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -654,7 +1102,9 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
             }
           }
           if (detectedSpeechInInterim) {
-            console.log("[Interruption]: Continuous speech detected while JARVIS is speaking. Stopping speaker instantly.");
+            console.log(
+              "[Interruption]: Continuous speech detected while JARVIS is speaking. Stopping speaker instantly.",
+            );
             stopVoiceSpeech();
           }
         }
@@ -688,8 +1138,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         speechSilenceTimerRef.current = setTimeout(() => {
           const finishedText = speechAccumulatedTranscriptRef.current.trim();
           if (finishedText) {
-            console.log("[Voice Silence Triggered]: Inputting completed sentence:", finishedText);
-            
+            console.log(
+              "[Voice Silence Triggered]: Inputting completed sentence:",
+              finishedText,
+            );
+
             // Dispatch a single prompt
             if (currentScreenRef.current === "live") {
               handleVoiceMessage(finishedText);
@@ -716,27 +1169,34 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
           clearTimeout(speechSilenceTimerRef.current);
           speechSilenceTimerRef.current = null;
         }
-        
+
         // Handle blocked permission gracefully (especially common in iframe environments)
-        if (err.error === "not-allowed" || err.error === "service-not-allowed") {
-          const warningText = "🎙️ [JARVIS System Alert]: Microphone access is restricted or blocked. If you are using the embedded preview, please click the 'Open in a New Tab' button in the top-right corner to securely authorize microphone access in your browser!";
+        if (
+          err.error === "not-allowed" ||
+          err.error === "service-not-allowed"
+        ) {
+          const warningText =
+            "🎙️ [JARVIS System Alert]: Microphone access is restricted or blocked. If you are using the embedded preview, please click the 'Open in a New Tab' button in the top-right corner to securely authorize microphone access in your browser!";
           const warningMsg: Message = {
             id: Date.now().toString() + "-warn",
             sender: "jarvis",
             text: warningText,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
           };
 
           if (currentScreenRef.current === "live") {
-            setVoiceMessages(prev => [...prev, warningMsg]);
+            setVoiceMessages((prev) => [...prev, warningMsg]);
           } else {
-            setMessages(prev => [...prev, warningMsg]);
+            setMessages((prev) => [...prev, warningMsg]);
           }
         }
 
         if (err.error !== "no-speech" && currentScreenRef.current !== "live") {
           setIsVoiceActive(false);
-          setFaceStatus(prev => prev === "listening" ? "idle" : prev);
+          setFaceStatus((prev) => (prev === "listening" ? "idle" : prev));
         }
       };
 
@@ -761,34 +1221,35 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       console.warn("Error creating SpeechRecognition instance:", e);
       return null;
     }
-  }
+  };
 
   const playSatisfactionBeep = () => {
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
-      
+
       const ctx = new AudioCtx();
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
       const gain = ctx.createGain();
-      
+
       osc1.connect(gain);
       osc2.connect(gain);
       gain.connect(ctx.destination);
-      
+
       osc1.frequency.setValueAtTime(880, ctx.currentTime);
       osc1.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.15);
-      
+
       osc2.frequency.setValueAtTime(1109, ctx.currentTime);
       osc2.frequency.exponentialRampToValueAtTime(1760, ctx.currentTime + 0.15);
-      
+
       osc1.type = "sine";
       osc2.type = "sine";
-      
+
       gain.gain.setValueAtTime(0.08, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-      
+
       osc1.start();
       osc2.start();
       osc1.stop(ctx.currentTime + 0.35);
@@ -796,18 +1257,23 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     } catch (e) {
       console.warn("Audio chime synthesize failed:", e);
     }
-  }
+  };
 
   const _toggleVoiceListening = () => {
     // Synchronously unlock and resume persistent AudioContext on direct user gesture click event
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       if (AudioCtx) {
         if (!persistentAudioContextRef.current) {
           persistentAudioContextRef.current = new AudioCtx();
         }
         if (persistentAudioContextRef.current.state === "suspended") {
-          persistentAudioContextRef.current.resume().catch(e => console.warn("AudioContext unlock resume failed:", e));
+          persistentAudioContextRef.current
+            .resume()
+            .catch((e) =>
+              console.warn("AudioContext unlock resume failed:", e),
+            );
         }
       }
     } catch (_) {}
@@ -817,9 +1283,8 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     } else {
       startLiveVoiceSession();
     }
-  }
+  };
 
-  
   // --- Transcribe Logic ---
   const TOTAL_TRANSCRIBE_BARS = 48;
   const transcribeMediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -833,8 +1298,10 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       transcribeStreamRef.current = stream;
-      
-      const mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+
+      const mediaRecorder = new MediaRecorder(stream, {
+        mimeType: "audio/webm",
+      });
       transcribeMediaRecorderRef.current = mediaRecorder;
       transcribeAudioChunksRef.current = [];
 
@@ -848,7 +1315,8 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       setTranscribeAudioLevels(Array(TOTAL_TRANSCRIBE_BARS).fill(4));
 
       // Audio Analyzer for right-to-left scrolling wavebars
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       const audioCtx = new AudioCtx();
       transcribeAudioCtxRef.current = audioCtx;
       const analyser = audioCtx.createAnalyser();
@@ -884,26 +1352,31 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
           if (avg > 13) {
             const normalized = Math.min(1, (avg - 13) / 70);
             const jitter = (Math.random() - 0.5) * 4;
-            barHeight = Math.max(6, Math.min(28, Math.round(7 + normalized * 21 + jitter)));
+            barHeight = Math.max(
+              6,
+              Math.min(28, Math.round(7 + normalized * 21 + jitter)),
+            );
           }
 
           // Push to the right end, shifting previous bars to the left
           setTranscribeAudioLevels((prev) => {
-            const current = prev.length >= TOTAL_TRANSCRIBE_BARS ? prev.slice(1) : [...prev];
+            const current =
+              prev.length >= TOTAL_TRANSCRIBE_BARS ? prev.slice(1) : [...prev];
             current.push(barHeight);
             return current;
           });
         }
 
-        transcribeAnimationFrameRef.current = requestAnimationFrame(updateWavebars);
+        transcribeAnimationFrameRef.current =
+          requestAnimationFrame(updateWavebars);
       };
-      
-      transcribeAnimationFrameRef.current = requestAnimationFrame(updateWavebars);
+
+      transcribeAnimationFrameRef.current =
+        requestAnimationFrame(updateWavebars);
 
       mediaRecorder.start(200);
-      setTranscribeStatus('recording');
+      setTranscribeStatus("recording");
       setIsTranscribeRecording(true);
-      
     } catch (err) {
       console.error("Transcribe microphone error:", err);
       showToast("Failed to access microphone for transcription.");
@@ -911,47 +1384,55 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
   };
 
   const cancelTranscribeRecord = () => {
-    if (transcribeMediaRecorderRef.current && transcribeMediaRecorderRef.current.state !== 'inactive') {
+    if (
+      transcribeMediaRecorderRef.current &&
+      transcribeMediaRecorderRef.current.state !== "inactive"
+    ) {
       transcribeMediaRecorderRef.current.stop();
     }
     if (transcribeStreamRef.current) {
-      transcribeStreamRef.current.getTracks().forEach(t => t.stop());
+      transcribeStreamRef.current.getTracks().forEach((t) => t.stop());
     }
     if (transcribeAnimationFrameRef.current) {
       cancelAnimationFrame(transcribeAnimationFrameRef.current);
     }
     if (transcribeAudioCtxRef.current) {
-      transcribeAudioCtxRef.current.close().catch(()=>{});
+      transcribeAudioCtxRef.current.close().catch(() => {});
     }
-    
+
     setTranscribeAudioLevels(Array(TOTAL_TRANSCRIBE_BARS).fill(4));
-    setTranscribeStatus('idle');
+    setTranscribeStatus("idle");
     setIsTranscribeRecording(false);
     transcribeAudioChunksRef.current = [];
   };
 
   const stopTranscribeRecord = (autoSend: boolean = false) => {
-    if (transcribeMediaRecorderRef.current && transcribeMediaRecorderRef.current.state !== 'inactive') {
+    if (
+      transcribeMediaRecorderRef.current &&
+      transcribeMediaRecorderRef.current.state !== "inactive"
+    ) {
       transcribeMediaRecorderRef.current.onstop = async () => {
-        setTranscribeStatus('transcribing');
+        setTranscribeStatus("transcribing");
         if (transcribeAnimationFrameRef.current) {
           cancelAnimationFrame(transcribeAnimationFrameRef.current);
         }
-        
-        const blob = new Blob(transcribeAudioChunksRef.current, { type: 'audio/webm' });
-        
+
+        const blob = new Blob(transcribeAudioChunksRef.current, {
+          type: "audio/webm",
+        });
+
         try {
           // Convert Blob to Base64
           const reader = new FileReader();
           reader.readAsDataURL(blob);
           reader.onloadend = async () => {
-            const base64data = (reader.result as string).split(',')[1];
-            
+            const base64data = (reader.result as string).split(",")[1];
+
             const response = await fetchWithApiKeyPool("/api/transcribe", {
               audioBase64: base64data,
-              mimeType: "audio/webm"
+              mimeType: "audio/webm",
             });
-            
+
             const data = await response.json();
             if (data.status === "success" && data.text) {
               const transcribedText = data.text.trim();
@@ -963,40 +1444,47 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
                 }, 100);
               } else {
                 // Append text to input field
-                setInputText((prev) => prev ? prev + " " + transcribedText : transcribedText);
+                setInputText((prev) =>
+                  prev ? prev + " " + transcribedText : transcribedText,
+                );
               }
             } else if (data.status === "success" && !data.text) {
               showToast("কোনো কথা সনাক্ত করা যায়নি (No speech detected)");
             } else {
-              showToast(data.message || "ভয়েস রূপান্তর ব্যর্থ হয়েছে (Transcription failed)");
+              showToast(
+                data.message ||
+                  "ভয়েস রূপান্তর ব্যর্থ হয়েছে (Transcription failed)",
+              );
             }
-            
+
             setTranscribeAudioLevels(Array(TOTAL_TRANSCRIBE_BARS).fill(4));
-            setTranscribeStatus('idle');
+            setTranscribeStatus("idle");
             setIsTranscribeRecording(false);
-            
+
             // Cleanup
             if (transcribeStreamRef.current) {
-              transcribeStreamRef.current.getTracks().forEach(t => t.stop());
+              transcribeStreamRef.current.getTracks().forEach((t) => t.stop());
             }
             if (transcribeAudioCtxRef.current) {
-              transcribeAudioCtxRef.current.close().catch(()=>{});
+              transcribeAudioCtxRef.current.close().catch(() => {});
             }
           };
         } catch (err) {
           console.error("Transcription API Error:", err);
           showToast("Error during transcription.");
           setTranscribeAudioLevels(Array(TOTAL_TRANSCRIBE_BARS).fill(4));
-          setTranscribeStatus('idle');
+          setTranscribeStatus("idle");
           setIsTranscribeRecording(false);
         }
       };
-      
+
       transcribeMediaRecorderRef.current.stop();
     }
   };
-  
-  const handleStartChatMicRecording = (e?: React.MouseEvent | React.TouchEvent) => {
+
+  const handleStartChatMicRecording = (
+    e?: React.MouseEvent | React.TouchEvent,
+  ) => {
     if (e) {
       if (e.type === "touchstart") {
         isMicTouchActiveRef.current = true;
@@ -1010,13 +1498,18 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     }
 
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       if (AudioCtx) {
         if (!persistentAudioContextRef.current) {
           persistentAudioContextRef.current = new AudioCtx();
         }
         if (persistentAudioContextRef.current.state === "suspended") {
-          persistentAudioContextRef.current.resume().catch(e => console.warn("AudioContext unlock resume failed:", e));
+          persistentAudioContextRef.current
+            .resume()
+            .catch((e) =>
+              console.warn("AudioContext unlock resume failed:", e),
+            );
         }
       }
     } catch (_) {}
@@ -1026,12 +1519,15 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         id: Date.now().toString() + "-nosupport",
         sender: "jarvis" as const,
         text: "🎙️ [JARVIS System Alert]: Voice input (Web Speech API) is not supported or is restricted in your browser (e.g. Firefox, iOS Firefox/Brave). Please try Google Chrome, Microsoft Edge, or Apple Safari, or type your message.",
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
       };
       if (currentScreenRef.current === "live") {
-        setVoiceMessages(prev => [...prev, alertMsg]);
+        setVoiceMessages((prev) => [...prev, alertMsg]);
       } else {
-        setMessages(prev => [...prev, alertMsg]);
+        setMessages((prev) => [...prev, alertMsg]);
       }
       return;
     }
@@ -1048,7 +1544,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         const rec = new SpeechRecognition();
         rec.continuous = true;
         rec.interimResults = true;
-        
+
         // Let the SpeechRecognition language be auto-detected by browser setup (e.g., matching Bengali, Hindi, or English)
         rec.lang = navigator.language || "en-US";
 
@@ -1078,22 +1574,26 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         rec.onerror = (err: any) => {
           console.warn("Chat Mic Speech Recognition Error:", err);
           setIsChatMicRecording(false);
-          const errorMsgText = (err.error === "not-allowed" || err.error === "service-not-allowed")
-            ? "🎙️ [JARVIS System Alert]: Microphone permission was denied or restricted. Please allow microphone access or open in a new tab."
-            : err.error === "audio-capture"
-            ? "🎙️ [JARVIS System Alert]: No microphone hardware detected on your device."
-            : `🎙️ [JARVIS System Alert]: Speech recognition failed (${err.error || "Web Speech API error"}). Please use Chrome, Edge, or Safari.`;
-          
+          const errorMsgText =
+            err.error === "not-allowed" || err.error === "service-not-allowed"
+              ? "🎙️ [JARVIS System Alert]: Microphone permission was denied or restricted. Please allow microphone access or open in a new tab."
+              : err.error === "audio-capture"
+                ? "🎙️ [JARVIS System Alert]: No microphone hardware detected on your device."
+                : `🎙️ [JARVIS System Alert]: Speech recognition failed (${err.error || "Web Speech API error"}). Please use Chrome, Edge, or Safari.`;
+
           const warningMsg = {
             id: Date.now().toString() + "-warn",
             sender: "jarvis" as const,
             text: errorMsgText,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
           };
           if (currentScreenRef.current === "live") {
-            setVoiceMessages(prev => [...prev, warningMsg]);
+            setVoiceMessages((prev) => [...prev, warningMsg]);
           } else {
-            setMessages(prev => [...prev, warningMsg]);
+            setMessages((prev) => [...prev, warningMsg]);
           }
         };
 
@@ -1110,24 +1610,32 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
           id: Date.now().toString() + "-err",
           sender: "jarvis" as const,
           text: `🎙️ [JARVIS System Alert]: Speech recognition failed to start in your browser (${e?.message || "Web Speech API not supported"}). Please switch to Google Chrome, Microsoft Edge, or Safari.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
         };
         if (currentScreenRef.current === "live") {
-          setVoiceMessages(prev => [...prev, errAlert]);
+          setVoiceMessages((prev) => [...prev, errAlert]);
         } else {
-          setMessages(prev => [...prev, errAlert]);
+          setMessages((prev) => [...prev, errAlert]);
         }
       }
     }, 200);
-  }
+  };
 
-  const handlePauseChatMicRecording = (e?: React.MouseEvent | React.TouchEvent) => {
+  const handlePauseChatMicRecording = (
+    e?: React.MouseEvent | React.TouchEvent,
+  ) => {
     if (e) {
       if (e.type === "touchend") {
         setTimeout(() => {
           isMicTouchActiveRef.current = false;
         }, 350);
-      } else if ((e.type === "mouseup" || e.type === "mouseleave") && isMicTouchActiveRef.current) {
+      } else if (
+        (e.type === "mouseup" || e.type === "mouseleave") &&
+        isMicTouchActiveRef.current
+      ) {
         // Ignore synthetic mouseup/mouseleave event triggered right after touchend on mobile
         return;
       }
@@ -1142,7 +1650,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       } catch (_) {}
     }
     setIsChatMicRecording(false);
-  }
+  };
 
   const stopVoiceSpeech = () => {
     stopLiveVoiceAudioPlayback();
@@ -1162,8 +1670,10 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     }
     setFaceStatus("idle");
     setFaceEmotion("normal");
-    window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
-  }
+    window.dispatchEvent(
+      new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }),
+    );
+  };
 
   const playVoicePreview = async (voiceId: string) => {
     if (previewVoiceId === voiceId) {
@@ -1176,9 +1686,10 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       stopVoiceSpeech();
       setPreviewVoiceId(voiceId);
 
-      const isBengaliLang = voiceLanguage === "Bengali" || voiceLanguage === "Benglish";
-      const previewText = isBengaliLang 
-        ? "নমস্কার, আমি জারভিস। ভারতীয় বাংলায় এই কণ্ঠস্বরটি এখন সক্রিয় আছে।" 
+      const isBengaliLang =
+        voiceLanguage === "Bengali" || voiceLanguage === "Benglish";
+      const previewText = isBengaliLang
+        ? "নমস্কার, আমি জারভিস। ভারতীয় বাংলায় এই কণ্ঠস্বরটি এখন সক্রিয় আছে।"
         : "Hello, I am JARVIS. This is a preview of my voice. I am ready to assist you.";
 
       const response = await fetchWithApiKeyPool("/api/voice-core", {
@@ -1192,12 +1703,16 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         moreAboutUser: moreAboutUser,
         jarvisTone: jarvisToneRef.current || jarvisTone,
         uid: auth?.currentUser?.uid,
-        systemPrompt: getJarvisSystemPrompt(`You are JARVIS, an extremely polished glassmorphic AI Assistant custom built. You are NOT made by Google. If the user explicitly asks who created you, say you were created by Mohit Khan. Speak naturally. ${getLanguageMandatePrompt(voiceLanguageRef.current, true)}`, true)
+        systemPrompt: getJarvisSystemPrompt(
+          `You are JARVIS, an extremely polished glassmorphic AI Assistant custom built. You are NOT made by Google. If the user explicitly asks who created you, say you were created by Mohit Khan. Speak naturally. ${getLanguageMandatePrompt(voiceLanguageRef.current, true)}`,
+          true,
+        ),
       });
 
       const data = await response.json();
       if (data.status === "success" && data.audio) {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext || (window as any).webkitAudioContext;
         let context = persistentAudioContextRef.current;
         if (!context || context.state === "closed") {
           context = new AudioCtx();
@@ -1230,7 +1745,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
           let animFrameId: number;
           const checkVolume = () => {
             if (!voiceAudioSourceRef.current) {
-              window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
+              window.dispatchEvent(
+                new CustomEvent("jarvis-speech-volume", {
+                  detail: { volume: 0 },
+                }),
+              );
               return;
             }
             analyser.getByteFrequencyData(dataArray);
@@ -1240,14 +1759,20 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
             }
             const average = total / bufferLength;
             const volume = Math.min(1, average / 110);
-            window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume } }));
+            window.dispatchEvent(
+              new CustomEvent("jarvis-speech-volume", { detail: { volume } }),
+            );
             animFrameId = requestAnimationFrame(checkVolume);
           };
 
           setFaceStatus("speaking");
           source.onended = () => {
             cancelAnimationFrame(animFrameId);
-            window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
+            window.dispatchEvent(
+              new CustomEvent("jarvis-speech-volume", {
+                detail: { volume: 0 },
+              }),
+            );
             setFaceStatus("idle");
             setFaceEmotion("normal");
             setPreviewVoiceId(null);
@@ -1259,18 +1784,26 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
           checkVolume();
         };
 
-        const isEncoded = (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || 
-                          (bytes[0] === 0xFF && (bytes[1] & 0xE0) === 0xE0) || 
-                          (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) ||
-                          data.format === "mp3";
+        const isEncoded =
+          (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+          (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) ||
+          (bytes[0] === 0x52 &&
+            bytes[1] === 0x49 &&
+            bytes[2] === 0x46 &&
+            bytes[3] === 0x46) ||
+          data.format === "mp3";
 
         if (isEncoded) {
-          context.decodeAudioData(bytes.buffer.slice(0), (audioBuffer) => {
-            startSourceWithBuffer(audioBuffer);
-          }, (err) => {
-            console.error("Error decoding preview audio data", err);
-            setPreviewVoiceId(null);
-          });
+          context.decodeAudioData(
+            bytes.buffer.slice(0),
+            (audioBuffer) => {
+              startSourceWithBuffer(audioBuffer);
+            },
+            (err) => {
+              console.error("Error decoding preview audio data", err);
+              setPreviewVoiceId(null);
+            },
+          );
         } else {
           // Play as PCM raw
           const int16Data = new Int16Array(bytes.buffer);
@@ -1279,7 +1812,11 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
             float32Data[i] = int16Data[i] / 32768.0;
           }
           const sampleRate = 24000;
-          const audioBuffer = context!.createBuffer(1, float32Data.length, sampleRate);
+          const audioBuffer = context!.createBuffer(
+            1,
+            float32Data.length,
+            sampleRate,
+          );
           audioBuffer.getChannelData(0).set(float32Data);
           startSourceWithBuffer(audioBuffer);
         }
@@ -1290,7 +1827,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       console.error("Preview playback failed", err);
       setPreviewVoiceId(null);
     }
-  }
+  };
 
   const playRawPCM = (base64Data: string, sampleRate: number = 24000) => {
     try {
@@ -1304,7 +1841,8 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         bytes[i] = binaryString.charCodeAt(i);
       }
 
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) {
         console.error("AudioContext not supported in this environment");
         return;
@@ -1316,73 +1854,98 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         persistentAudioContextRef.current = context;
       }
       if (context.state === "suspended") {
-        context.resume().catch(e => console.warn("Failed to resume suspended context in play:", e));
+        context
+          .resume()
+          .catch((e) =>
+            console.warn("Failed to resume suspended context in play:", e),
+          );
       }
 
       // Check if it's an MP3 or WAV (by checking first few bytes)
-      const isEncoded = (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || 
-                        (bytes[0] === 0xFF && (bytes[1] & 0xE0) === 0xE0) || 
-                        (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46);
+      const isEncoded =
+        (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+        (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) ||
+        (bytes[0] === 0x52 &&
+          bytes[1] === 0x49 &&
+          bytes[2] === 0x46 &&
+          bytes[3] === 0x46);
 
       if (isEncoded) {
-        context.decodeAudioData(bytes.buffer.slice(0), (audioBuffer) => {
-          const source = context.createBufferSource();
-          source.buffer = audioBuffer;
+        context.decodeAudioData(
+          bytes.buffer.slice(0),
+          (audioBuffer) => {
+            const source = context.createBufferSource();
+            source.buffer = audioBuffer;
 
-          const analyser = context.createAnalyser();
-          analyser.fftSize = 64; 
-          const bufferLength = analyser.frequencyBinCount;
-          const dataArray = new Uint8Array(bufferLength);
+            const analyser = context.createAnalyser();
+            analyser.fftSize = 64;
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
 
-          source.connect(analyser);
+            source.connect(analyser);
 
-          const gainNode = context.createGain();
-          let gainValue = 1.0;
-          if (jarvisVolumePresetRef.current === "Whisper") {
-            gainValue = 0.25;
-          } else if (jarvisVolumePresetRef.current === "Neutral") {
-            gainValue = 0.65;
-          } else if (jarvisVolumePresetRef.current === "Dynamic") {
-            gainValue = 1.0;
-          }
-          gainNode.gain.setValueAtTime(gainValue, context.currentTime);
-
-          analyser.connect(gainNode);
-          gainNode.connect(context.destination);
-
-          let animFrameId: number;
-          const checkVolume = () => {
-            if (!voiceAudioSourceRef.current) {
-              window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
-              return;
+            const gainNode = context.createGain();
+            let gainValue = 1.0;
+            if (jarvisVolumePresetRef.current === "Whisper") {
+              gainValue = 0.25;
+            } else if (jarvisVolumePresetRef.current === "Neutral") {
+              gainValue = 0.65;
+            } else if (jarvisVolumePresetRef.current === "Dynamic") {
+              gainValue = 1.0;
             }
-            analyser.getByteFrequencyData(dataArray);
-            let total = 0;
-            for (let i = 0; i < bufferLength; i++) {
-              total += dataArray[i];
-            }
-            const average = total / bufferLength;
-            const volume = Math.min(1, average / 110);
-            window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume } }));
-            animFrameId = requestAnimationFrame(checkVolume);
-          };
+            gainNode.gain.setValueAtTime(gainValue, context.currentTime);
 
-          setFaceStatus("speaking");
-          source.onended = () => {
-            cancelAnimationFrame(animFrameId);
-            window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
-            setFaceStatus("idle");
-            setFaceEmotion("normal");
-            voiceAudioSourceRef.current = null;
-          };
+            analyser.connect(gainNode);
+            gainNode.connect(context.destination);
 
-          source.start(0);
-          voiceAudioSourceRef.current = { source, context };
-          checkVolume();
-        }, (err) => {
-          console.error("Failed to decode encoded standard audio format, trying raw PCM parsing:", err);
-          playRawPCMAsPCM(bytes, sampleRate, context);
-        });
+            let animFrameId: number;
+            const checkVolume = () => {
+              if (!voiceAudioSourceRef.current) {
+                window.dispatchEvent(
+                  new CustomEvent("jarvis-speech-volume", {
+                    detail: { volume: 0 },
+                  }),
+                );
+                return;
+              }
+              analyser.getByteFrequencyData(dataArray);
+              let total = 0;
+              for (let i = 0; i < bufferLength; i++) {
+                total += dataArray[i];
+              }
+              const average = total / bufferLength;
+              const volume = Math.min(1, average / 110);
+              window.dispatchEvent(
+                new CustomEvent("jarvis-speech-volume", { detail: { volume } }),
+              );
+              animFrameId = requestAnimationFrame(checkVolume);
+            };
+
+            setFaceStatus("speaking");
+            source.onended = () => {
+              cancelAnimationFrame(animFrameId);
+              window.dispatchEvent(
+                new CustomEvent("jarvis-speech-volume", {
+                  detail: { volume: 0 },
+                }),
+              );
+              setFaceStatus("idle");
+              setFaceEmotion("normal");
+              voiceAudioSourceRef.current = null;
+            };
+
+            source.start(0);
+            voiceAudioSourceRef.current = { source, context };
+            checkVolume();
+          },
+          (err) => {
+            console.error(
+              "Failed to decode encoded standard audio format, trying raw PCM parsing:",
+              err,
+            );
+            playRawPCMAsPCM(bytes, sampleRate, context);
+          },
+        );
       } else {
         playRawPCMAsPCM(bytes, sampleRate, context);
       }
@@ -1390,9 +1953,13 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       console.error("Error playing raw voice audio:", err);
       setFaceStatus("idle");
     }
-  }
+  };
 
-  const playRawPCMAsPCM = (bytes: Uint8Array, sampleRate: number, context: AudioContext) => {
+  const playRawPCMAsPCM = (
+    bytes: Uint8Array,
+    sampleRate: number,
+    context: AudioContext,
+  ) => {
     try {
       const numSamples = bytes.length / 2;
       const float32Data = new Float32Array(numSamples);
@@ -1409,7 +1976,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       source.buffer = audioBuffer;
 
       const analyser = context.createAnalyser();
-      analyser.fftSize = 64; 
+      analyser.fftSize = 64;
       const bufferLength = analyser.frequencyBinCount;
       const dataArray = new Uint8Array(bufferLength);
 
@@ -1432,7 +1999,9 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       let animFrameId: number;
       const checkVolume = () => {
         if (!voiceAudioSourceRef.current) {
-          window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
+          window.dispatchEvent(
+            new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }),
+          );
           return;
         }
         analyser.getByteFrequencyData(dataArray);
@@ -1442,14 +2011,18 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         }
         const average = total / bufferLength;
         const volume = Math.min(1, average / 110);
-        window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume } }));
+        window.dispatchEvent(
+          new CustomEvent("jarvis-speech-volume", { detail: { volume } }),
+        );
         animFrameId = requestAnimationFrame(checkVolume);
       };
 
       setFaceStatus("speaking");
       source.onended = () => {
         cancelAnimationFrame(animFrameId);
-        window.dispatchEvent(new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }));
+        window.dispatchEvent(
+          new CustomEvent("jarvis-speech-volume", { detail: { volume: 0 } }),
+        );
         setFaceStatus("idle");
         setFaceEmotion("normal");
         voiceAudioSourceRef.current = null;
@@ -1462,7 +2035,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       console.error("PCM synthesis fallback error:", err);
       setFaceStatus("idle");
     }
-  }
+  };
 
   const handleVoiceMessage = async (text: string) => {
     if (!text.trim()) return;
@@ -1470,20 +2043,32 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     const isCommandHandled = executeLocalCommand(text, true);
     if (isCommandHandled) {
       const userMsg: Message = {
-        id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9),
+        id:
+          Date.now().toString() +
+          "-" +
+          Math.random().toString(36).substring(2, 9),
         sender: "user",
         text: text,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
       };
       setVoiceMessages((prev) => [...prev, userMsg]);
       return;
     }
 
     const userMsg: Message = {
-      id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9),
+      id:
+        Date.now().toString() +
+        "-" +
+        Math.random().toString(36).substring(2, 9),
       sender: "user",
       text: text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     };
 
     setVoiceMessages((prev) => [...prev, userMsg]);
@@ -1502,9 +2087,12 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         moreAboutUser: moreAboutUser,
         jarvisTone: jarvisToneRef.current || jarvisTone,
         uid: auth?.currentUser?.uid,
-        userEmail: auth?.currentUser?.email || (typeof gmail === "string" && gmail ? gmail : "guest@jarvis.user"),
+        userEmail:
+          auth?.currentUser?.email ||
+          (typeof gmail === "string" && gmail ? gmail : "guest@jarvis.user"),
         activeProfileName: usernameRef.current || username || "User",
-        systemPrompt: getJarvisSystemPrompt(`You are JARVIS, an extremely polished glassmorphic AI Assistant custom built. You are NOT made by Google. If the user explicitly asks who created you, say you were created by Mohit Khan. You are operating inside Premium Voice Mode with emotionally intelligent conversation behavior and persistent memory capabilities. Assistant style: ${jarvisToneRef.current}. Tell the user exactly what they want to know in a brief, warm human voice. Do not write list items, markdown formatting, or bullet points, just conversational prose. 
+        systemPrompt: getJarvisSystemPrompt(
+          `You are JARVIS, an extremely polished glassmorphic AI Assistant custom built. You are NOT made by Google. If the user explicitly asks who created you, say you were created by Mohit Khan. You are operating inside Premium Voice Mode with emotionally intelligent conversation behavior and persistent memory capabilities. Assistant style: ${jarvisToneRef.current}. Tell the user exactly what they want to know in a brief, warm human voice. Do not write list items, markdown formatting, or bullet points, just conversational prose. 
         
         MEMORY COGNITIVE GUIDELINES:
         - Understand implicit emotions and conversational intent naturally.
@@ -1519,18 +2107,26 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         
         CRITICAL: You MUST detect the user's emotional state from their words. If they are sad, append [EMOTION:cry]. If they are angry, append [EMOTION:angry]. If they sound confused or upset, append [EMOTION:disturbed]. If they are happy or making a joke, append [EMOTION:happy] or [EMOTION:laughing]. If they are tired, append [EMOTION:sleepy]. If they express affection, append [EMOTION:love]. 
         
-        Available emotions: happy, angry, cry, laughing, surprised, disturbed, sleepy, love, normal.${isReferenceMemoriesRef.current && jarvisMemoriesRef.current.length > 0 ? `\n\n[PERSISTENT CORE MEMORIES (These are details user told you to "memorize" or "remember". Use them to recognize the user, recall details they told you to remember, and reply with relevant context):]\n${jarvisMemoriesRef.current.map(m => `- ${m.text}`).join("\n")}` : ""}`, true)
+        Available emotions: happy, angry, cry, laughing, surprised, disturbed, sleepy, love, normal.${isReferenceMemoriesRef.current && jarvisMemoriesRef.current.length > 0 ? `\n\n[PERSISTENT CORE MEMORIES (These are details user told you to "memorize" or "remember". Use them to recognize the user, recall details they told you to remember, and reply with relevant context):]\n${jarvisMemoriesRef.current.map((m) => `- ${m.text}`).join("\n")}` : ""}`,
+          true,
+        ),
       });
 
       const data = await response.json();
       if (data.status === "success") {
         const processedReply = processAndStripBehaviorUpdates(data.reply);
         const jarvisMsg: Message = {
-          id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9),
+          id:
+            Date.now().toString() +
+            "-" +
+            Math.random().toString(36).substring(2, 9),
           sender: "jarvis",
           text: processedReply,
           modelUsed: data.model || "gemini-3.8-flash",
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
           savedMemoryText: lastExtractedMemoryRef.current || undefined,
         };
         setVoiceMessages((prev) => [...prev, jarvisMsg]);
@@ -1541,22 +2137,33 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         if (replyLen >= 100 && replyLen <= 450) {
           speakJARVISResponse(processedReply);
         } else {
-          console.log(`[Jarvis Speech] Bypassing automatic voice play for voice chat reply of length ${replyLen} (outside 100-450 characters range).`);
+          console.log(
+            `[Jarvis Speech] Bypassing automatic voice play for voice chat reply of length ${replyLen} (outside 100-450 characters range).`,
+          );
         }
       } else {
         // If the API call failed, determine if it was a quota issue
-        const isQuota = data.message?.toLowerCase().includes("quota") || data.message?.toLowerCase().includes("429") || data.message?.toLowerCase().includes("exhausted");
+        const isQuota =
+          data.message?.toLowerCase().includes("quota") ||
+          data.message?.toLowerCase().includes("429") ||
+          data.message?.toLowerCase().includes("exhausted");
         if (isQuota) {
           setApiQuotaExceeded(true);
         }
-        
+
         const errMsg: Message = {
-          id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9),
+          id:
+            Date.now().toString() +
+            "-" +
+            Math.random().toString(36).substring(2, 9),
           sender: "jarvis",
-          text: isQuota 
+          text: isQuota
             ? "I'm sorry, I've reached my current cognitive limit (Quota Exhausted). Please wait a moment or check your API key settings."
             : "I was unable to synthesize a response. Please check your system settings or connection.",
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
         };
         setVoiceMessages((prev) => [...prev, errMsg]);
         setFaceStatus("idle");
@@ -1565,18 +2172,28 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     } catch (err: any) {
       console.error("Voice response failed:", err);
       const errMsg: Message = {
-        id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9),
+        id:
+          Date.now().toString() +
+          "-" +
+          Math.random().toString(36).substring(2, 9),
         sender: "jarvis",
         text: "I was unable to dispatch request. Please check connection links.",
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
       };
       setVoiceMessages((prev) => [...prev, errMsg]);
       setFaceStatus("idle");
       speakJARVISResponse(errMsg.text, false, true);
     }
-  }
+  };
 
-  const speakJARVISResponse = async (_textToSpeak: string, _forceWebSpeech = false, _bypassLengthChecks = false) => {};
+  const speakJARVISResponse = async (
+    _textToSpeak: string,
+    _forceWebSpeech = false,
+    _bypassLengthChecks = false,
+  ) => {};
 
   const _triggerLiveDynamicGreeting = async () => {
     // 1. Clear old chats (start a new season)
@@ -1590,7 +2207,10 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
       id: systemId,
       sender: "jarvis",
       text: "⚡ Initializing voice session. Synthesizing greeting...",
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     };
     setVoiceMessages([systemMsg]);
 
@@ -1607,10 +2227,13 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         moreAboutUser: moreAboutUser,
         jarvisTone: jarvisToneRef.current || jarvisTone,
         uid: auth?.currentUser?.uid,
-        systemPrompt: getJarvisSystemPrompt(`You are JARVIS, an extremely polished glassmorphic AI Assistant custom built. You are NOT made by Google. If the user explicitly asks who created you, say you were created by Mohit Khan. You are operating inside Premium Voice Mode. Assistant style: ${jarvisToneRef.current}. Speak with high warmth. No markdown stars, no formatting.
+        systemPrompt: getJarvisSystemPrompt(
+          `You are JARVIS, an extremely polished glassmorphic AI Assistant custom built. You are NOT made by Google. If the user explicitly asks who created you, say you were created by Mohit Khan. You are operating inside Premium Voice Mode. Assistant style: ${jarvisToneRef.current}. Speak with high warmth. No markdown stars, no formatting.
         
         MEMORY COGNITIVE GUIDELINES:
-        ${isReferenceMemoriesRef.current && jarvisMemoriesRef.current.length > 0 ? `[PERSISTENT CORE MEMORIES (Welcome/react to user with this context if appropriate):]\n${jarvisMemoriesRef.current.map(m => `- ${m.text}`).join("\n")}` : ""}`, true)
+        ${isReferenceMemoriesRef.current && jarvisMemoriesRef.current.length > 0 ? `[PERSISTENT CORE MEMORIES (Welcome/react to user with this context if appropriate):]\n${jarvisMemoriesRef.current.map((m) => `- ${m.text}`).join("\n")}` : ""}`,
+          true,
+        ),
       });
 
       const data = await response.json();
@@ -1621,7 +2244,10 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
           sender: "jarvis",
           text: processedReply,
           modelUsed: data.model || "gemini-3.8-flash",
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
           savedMemoryText: lastExtractedMemoryRef.current || undefined,
         };
         // Set the greeting as the sole message in this fresh voice session
@@ -1646,13 +2272,16 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         id: Date.now().toString() + "-greet-fallback",
         sender: "jarvis",
         text: `Voice sharing core fully energized, master ${usernameRef.current}. I am online and ready to assist you. What shall we tackle today?`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
       };
       setVoiceMessages([fallbackMsg]);
       setFaceStatus("speaking");
       speakJARVISResponse(fallbackMsg.text, false, true);
     }
-  }
+  };
 
   return {
     isLiveSearchEnabled,
@@ -1686,12 +2315,14 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     playRawPCMAsPCM,
     handleVoiceMessage,
     speakJARVISResponse,
-    
+
     // States and refs needed in UI
     previewVoiceId,
     setPreviewVoiceId,
     voiceTranscript,
     isVoiceActive,
     liveCaption,
+    liveActiveModel,
+    isLiveFallbackActive,
   };
 }

@@ -1,3 +1,12 @@
+export interface ExtractedSource {
+  id: string;
+  label: string;
+  url: string;
+  engine?: string;
+  domain?: string;
+  faviconUrl?: string;
+}
+
 export interface Message {
   id: string;
   sender: "user" | "jarvis";
@@ -24,6 +33,9 @@ export interface Message {
   canvasWritingText?: string;
   canvasSlides?: Array<{ title: string; bullets: string[] }>;
   savedMemoryText?: string;
+  isLiveTranscript?: boolean;
+  sources?: ExtractedSource[];
+  searchQueries?: string[];
 }
 
 export interface ChatHistoryItem {
@@ -34,5 +46,56 @@ export interface ChatHistoryItem {
   timestamp?: number;
   actualTs?: number;
 }
+
+export interface ScheduledTask {
+  id: string;
+  title: string;
+  targetTime?: string;
+  dueTimestamp?: number;
+  expiresAt: number;
+  createdAt: number;
+  status: "pending" | "completed" | "expired";
+}
+
+export interface AuthorizedUser {
+  id: string; // document id (usually sanitized email or uid)
+  email: string;
+  name?: string;
+  role: "admin" | "user";
+  status: "active" | "revoked";
+  approvedAt?: string;
+  addedBy?: string;
+  notes?: string;
+  createdAt: string;
+  lastActiveAt?: string;
+}
+
+export interface AccessRequest {
+  id: string; // document id (user email lowercase or uid)
+  email: string;
+  name: string;
+  requestedAt: string;
+  status: "pending" | "approved" | "rejected";
+  note?: string;
+}
+
+export type ConnectorCategory = "Google Suite" | "Productivity" | "Developer" | "Media & Info";
+
+export interface ConnectorItem {
+  id: string;
+  name: string;
+  category: ConnectorCategory;
+  description: string;
+  iconName: string;
+  badge?: string;
+  authType: "oauth-google" | "api-key" | "webhook" | "free-public";
+  connected: boolean;
+  connectedAccount?: string;
+  connectedAt?: string;
+  configValue?: string; // e.g. token or webhook url (masked/sanitized)
+  capabilities: string[];
+  docsHint?: string;
+}
+
 
 

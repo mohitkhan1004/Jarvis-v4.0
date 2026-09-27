@@ -59,9 +59,9 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
 
   if (generationStatus === "generating") {
     return (
-      <div className="w-full max-w-md bg-slate-900/60 border border-slate-700/50 rounded-xl p-4 flex items-center gap-3 my-3">
-        <div className="w-4 h-4 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin shrink-0" />
-        <span className="text-xs font-sans text-slate-300 font-medium">
+      <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-xl p-4 flex items-center gap-3 my-3">
+        <div className="w-4 h-4 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin shrink-0" />
+        <span className="text-xs font-sans text-zinc-300 font-medium">
           {generationType === "image" && "Generating image..."}
           {generationType === "video" && "Creating video..."}
           {generationType === "canvas" && "Setting up workspace..."}
@@ -75,18 +75,18 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
   // 1. FAST IMAGE GENERATION DISPLAY BOARD
   if (generationType === "image") {
     return (
-      <div className="w-full max-w-xl bg-gradient-to-br from-[#060b1e]/90 to-[#020512]/95 border-2 border-cyan-500/30 rounded-[24px] p-5 my-3 relative overflow-hidden text-left flex flex-col gap-4 font-sans backdrop-blur-md">
+      <div className="w-full max-w-xl bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-5 my-3 relative overflow-hidden text-left flex flex-col gap-3 font-sans backdrop-blur-md shadow-md">
         
         {/* Dynamic Image Canvas Box */}
-        <div className="relative group overflow-hidden rounded-2xl border border-cyan-500/20 bg-black/60 aspect-video flex items-center justify-center">
+        <div className="relative group overflow-hidden rounded-xl border border-zinc-800 bg-black/60 aspect-video flex items-center justify-center">
           <img 
             src={generationResultUrl || "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=800&q=80"} 
             alt="AI Compiled Layer" 
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-102"
             referrerPolicy="no-referrer"
           />
           {/* Dark Overlay on Hover */}
-          <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center gap-3">
+          <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center gap-2.5">
             <button 
               onClick={() => {
                 if (generationResultUrl) {
@@ -94,16 +94,16 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                   alert("Asset attached to message chat input successfully!");
                 }
               }}
-              className="px-3 py-1.5 bg-[#00f3ff] hover:bg-[#00d8e6] text-black text-[10px] font-black uppercase tracking-wider rounded-lg transition-all flex items-center gap-1.5 shadow-lg active:scale-95 cursor-pointer"
+              className="px-3 py-1.5 bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
             >
-              <Plus size={12} strokeWidth={2.5} />
+              <Plus size={13} strokeWidth={2.5} />
               Attach to Chat
             </button>
             <a 
               href={generationResultUrl} 
               target="_blank" 
               rel="noopener noreferrer"
-              className="w-8 h-8 rounded-lg bg-slate-900 border border-cyan-500/30 flex items-center justify-center text-slate-300 hover:text-cyan-400 transition-all active:scale-90"
+              className="w-8 h-8 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-300 hover:text-white transition-all active:scale-90"
               title="Download High-Res"
             >
               <Download size={14} />
@@ -112,11 +112,11 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
         </div>
 
         {/* Prompt details panel */}
-        <div className="bg-black/40 border border-cyan-500/20 rounded-xl p-3">
-          <p className="text-[10px] font-mono text-cyan-400 uppercase tracking-widest font-bold mb-1">
-            Prompt Specification:
+        <div className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-3">
+          <p className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold mb-1">
+            Prompt:
           </p>
-          <p className="text-xs font-sans text-slate-200 italic leading-snug">
+          <p className="text-xs font-sans text-zinc-300 italic leading-snug">
             "{generationPrompt}"
           </p>
         </div>
@@ -127,30 +127,30 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
   // 2. VIDEO GENERATION DISPLAY BOARD
   if (generationType === "video") {
     return (
-      <div className="w-full max-w-xl bg-gradient-to-br from-[#060b1e]/90 to-[#020512]/95 border-2 border-cyan-500/30 rounded-[24px] p-5 my-3 relative overflow-hidden text-left flex flex-col gap-4 font-sans backdrop-blur-md">
+      <div className="w-full max-w-xl bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-5 my-3 relative overflow-hidden text-left flex flex-col gap-3.5 font-sans backdrop-blur-md shadow-md">
         
         {/* Header Badge */}
-        <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center">
+        <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center">
               <Video size={16} />
             </div>
             <div>
-              <h3 className="text-xs font-black font-sans uppercase tracking-widest text-[#00f3ff]">
-                Video Generation
+              <h3 className="text-xs font-semibold font-sans text-zinc-100">
+                Generated Video
               </h3>
-              <p className="text-[8px] font-mono text-cyan-400/80 uppercase tracking-widest mt-0.5">
-                Motion Synthesis Engine
+              <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                Motion Synthesis
               </p>
             </div>
           </div>
-          <span className="text-[9px] font-mono px-2 py-0.5 bg-cyan-950/50 text-cyan-400 rounded-full border border-cyan-800/30 font-black">
-            {videoDuration || "4s"} • {videoMotion || "Cinematic Orbit"}
+          <span className="text-[10px] font-mono px-2 py-0.5 bg-zinc-800 text-zinc-300 rounded-md border border-zinc-700 font-medium">
+            {videoDuration || "4s"} • {videoMotion || "Cinematic"}
           </span>
         </div>
 
         {/* Dynamic Video Player */}
-        <div className="relative group overflow-hidden rounded-2xl border border-cyan-500/20 bg-black/70 aspect-video">
+        <div className="relative group overflow-hidden rounded-xl border border-zinc-800 bg-black/80 aspect-video">
           <video 
             src={generationResultUrl || "https://assets.mixkit.co/videos/preview/mixkit-abstract-laser-lights-background-loop-41851-large.mp4"}
             autoPlay 
@@ -163,11 +163,11 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
         </div>
 
         {/* Prompt detail panel */}
-        <div className="bg-black/40 border border-cyan-500/20 rounded-xl p-3">
-          <p className="text-[10px] font-mono text-cyan-400 uppercase tracking-widest font-bold mb-1">
-            Motion Specification:
+        <div className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-3">
+          <p className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider font-semibold mb-1">
+            Prompt:
           </p>
-          <p className="text-xs font-sans text-slate-200 italic leading-snug">
+          <p className="text-xs font-sans text-zinc-300 italic leading-snug">
             "{generationPrompt}"
           </p>
         </div>
@@ -179,10 +179,10 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
             download="jarvis-video.mp4"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex-1 py-2.5 bg-[#00f3ff] hover:bg-[#00d8e6] text-black text-[10px] font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-98 shadow-md"
+            className="flex-1 py-2 bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-98 shadow-sm"
           >
-            <Download size={13} />
-            Download MP4 (High-Res)
+            <Download size={14} />
+            Download MP4
           </a>
           
           <button 
@@ -190,7 +190,7 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
             onClick={() => {
               alert("Synthesizing dynamic revision parameter sequence - processing pipeline re-allocated in chat background.");
             }}
-            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-slate-300 hover:text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-98"
+            className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 hover:text-white text-xs font-medium rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-98"
           >
             <RefreshCw size={13} />
             Regenerate
@@ -201,76 +201,75 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
   }
 
   // 3. CANVAS WORKSPACE INTEGRATION BOARD
-  // Includes Coding, Writing, & Presentations Slide Layout Dashboard Nested Right Inside Message!
   return (
-    <div className="w-full max-w-xl bg-gradient-to-br from-[#060b1e]/95 to-[#020512]/98 border-2 border-[#00f3ff]/30 rounded-[28px] p-5 my-4 relative overflow-hidden text-left flex flex-col gap-4 font-sans backdrop-blur-md">
+    <div className="w-full max-w-xl bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-5 my-3 relative overflow-hidden text-left flex flex-col gap-3.5 font-sans backdrop-blur-md shadow-md">
       
       {/* Header and Control Tabs Block */}
-      <div className="flex flex-col gap-3 pb-3 border-b border-cyan-500/20">
+      <div className="flex flex-col gap-3 pb-3 border-b border-zinc-800">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-[#00f3ff]/15 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center">
               <Code size={16} />
             </div>
             <div>
-              <h3 className="text-xs font-black font-sans uppercase tracking-widest text-[#00f3ff]">
+              <h3 className="text-xs font-semibold font-sans text-zinc-100">
                 Canvas Document
               </h3>
-              <p className="text-[8px] font-mono text-slate-400 uppercase tracking-widest mt-0.5">
-                Integrated Interactive Workspace
+              <p className="text-[10px] font-sans text-zinc-400 mt-0.5">
+                Interactive Workspace
               </p>
             </div>
           </div>
-          <span className="text-[9px] font-mono px-2 py-0.5 bg-cyan-950/40 text-cyan-300 rounded-full border border-cyan-800/30">
-            Real-time Sync
+          <span className="text-[10px] font-mono px-2 py-0.5 bg-zinc-800 text-zinc-400 rounded-md border border-zinc-700">
+            Synced
           </span>
         </div>
 
-        {/* 3 Nav Tabs matching user's layout perfectly */}
-        <div className="grid grid-cols-3 gap-1 bg-black/40 border border-cyan-500/20 rounded-xl p-1">
+        {/* 3 Nav Tabs matching clean minimal theme */}
+        <div className="grid grid-cols-3 gap-1 bg-zinc-950/80 border border-zinc-800 rounded-xl p-1">
           <button
             onClick={() => setActiveCanvasTab("coding")}
-            className={`py-2 rounded-lg text-[9px] font-black uppercase tracking-wider font-mono transition-all flex items-center justify-center gap-1 cursor-pointer ${
+            className={`py-1.5 rounded-lg text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               activeCanvasTab === "coding"
-                ? "bg-[#00f3ff]/15 text-[#00f3ff] border border-[#00f3ff]/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-zinc-800 text-zinc-100 border border-zinc-700 shadow-xs"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <Code size={12} />
-            Coding
+            <Code size={13} />
+            Code
           </button>
           <button
             onClick={() => setActiveCanvasTab("writing")}
-            className={`py-2 rounded-lg text-[9px] font-black uppercase tracking-wider font-mono transition-all flex items-center justify-center gap-1 cursor-pointer ${
+            className={`py-1.5 rounded-lg text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               activeCanvasTab === "writing"
-                ? "bg-[#00f3ff]/15 text-[#00f3ff] border border-[#00f3ff]/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-zinc-800 text-zinc-100 border border-zinc-700 shadow-xs"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <FileText size={12} />
-            Writing
+            <FileText size={13} />
+            Document
           </button>
           <button
             onClick={() => setActiveCanvasTab("slides")}
-            className={`py-2 rounded-lg text-[9px] font-black uppercase tracking-wider font-mono transition-all flex items-center justify-center gap-1 cursor-pointer ${
+            className={`py-1.5 rounded-lg text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               activeCanvasTab === "slides"
-                ? "bg-[#00f3ff]/15 text-[#00f3ff] border border-[#00f3ff]/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-zinc-800 text-zinc-100 border border-zinc-700 shadow-xs"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <Monitor size={12} />
-            Present Slides
+            <Monitor size={13} />
+            Slides
           </button>
         </div>
       </div>
 
       {/* Dynamic Content Panel View */}
-      <div className="min-h-[220px] max-h-[380px] bg-black/45 border border-cyan-500/20 rounded-2xl overflow-y-auto p-4 relative scrollbar-thin">
+      <div className="min-h-[200px] max-h-[360px] bg-zinc-950/80 border border-zinc-800 rounded-xl overflow-y-auto p-3.5 relative scrollbar-thin">
         
         {/* TAB 1: CODING WORKSPACE VIEW */}
         {activeCanvasTab === "coding" && (
-          <div className="flex flex-col gap-3 font-mono">
-            <div className="flex items-center justify-between bg-slate-950/80 px-3 py-1.5 rounded-lg border border-cyan-500/20 text-[10px] text-slate-400">
+          <div className="flex flex-col gap-2.5 font-mono">
+            <div className="flex items-center justify-between bg-zinc-900 px-3 py-1.5 rounded-lg border border-zinc-800 text-[11px] text-zinc-400">
               <span>server.ts</span>
               <button
                 onClick={() => {
@@ -280,22 +279,22 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                     setTimeout(() => setCopiedCodeStr(false), 2000);
                   }
                 }}
-                className="hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+                className="hover:text-zinc-200 transition-colors flex items-center gap-1.5 cursor-pointer text-[11px]"
               >
-                {copiedCodeStr ? <Check size={12} className="text-[#00f3ff]" /> : <Copy size={12} />}
-                {copiedCodeStr ? "Copied" : "Copy Source"}
+                {copiedCodeStr ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                {copiedCodeStr ? "Copied" : "Copy Code"}
               </button>
             </div>
-            <pre className="text-[11px] leading-relaxed text-slate-300 bg-black/50 p-3 rounded-xl overflow-x-auto border border-cyan-500/10 font-mono">
-              <code>{canvasCodeText || "// Compilation failed or no text generated."}</code>
+            <pre className="text-xs leading-relaxed text-zinc-300 bg-zinc-900/60 p-3 rounded-lg overflow-x-auto border border-zinc-800/80 font-mono">
+              <code>{canvasCodeText || "// Compilation complete."}</code>
             </pre>
           </div>
         )}
 
         {/* TAB 2: WRITING EXTEMPORE VIEW */}
         {activeCanvasTab === "writing" && (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between text-[10px] text-slate-400 bg-slate-950/80 border border-cyan-500/20 px-3 py-1.5 rounded-lg">
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-[11px] text-zinc-400 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-lg">
               <span className="font-mono">document.md</span>
               <button
                 onClick={() => {
@@ -305,20 +304,19 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                     setTimeout(() => setCopiedWriteStr(false), 2000);
                   }
                 }}
-                className="hover:text-white transition-all flex items-center gap-1 cursor-pointer"
+                className="hover:text-zinc-200 transition-all flex items-center gap-1.5 cursor-pointer text-[11px]"
               >
-                {copiedWriteStr ? <Check size={12} className="text-cyan-400" /> : <Copy size={12} />}
-                {copiedWriteStr ? "Copied" : "Copy Prose"}
+                {copiedWriteStr ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                {copiedWriteStr ? "Copied" : "Copy Text"}
               </button>
             </div>
             
-            {/* Elegant notebook margins text container */}
-            <div className="p-1 prose prose-invert max-w-none text-xs text-slate-300 leading-relaxed font-sans space-y-4">
-              <h2 className="text-sm font-bold border-b border-cyan-500/20 pb-1.5 text-cyan-400">
-                JARVIS Notebook Draft
+            <div className="p-2 prose prose-invert max-w-none text-xs text-zinc-300 leading-relaxed font-sans space-y-3">
+              <h2 className="text-sm font-semibold border-b border-zinc-800 pb-1 text-zinc-100">
+                Draft Document
               </h2>
               <div className="whitespace-pre-wrap leading-relaxed">
-                {canvasWritingText || "Document prose currently building..."}
+                {canvasWritingText || "Document prose currently ready..."}
               </div>
             </div>
           </div>
@@ -326,27 +324,23 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
 
         {/* TAB 3: SLIDES PRESENTATION VIEW */}
         {activeCanvasTab === "slides" && (
-          <div className="flex flex-col gap-4">
-            {/* Slide Box Preview Card */}
+          <div className="flex flex-col gap-3">
             {canvasSlides && canvasSlides.length > 0 ? (
               <div className="flex flex-col gap-3">
                 {/* Active Slide Sheet */}
-                <div className="aspect-video bg-slate-950/90 border-2 border-cyan-500/30 rounded-xl p-5 flex flex-col justify-between relative overflow-hidden">
-                  
-                  {/* Neon slide dot and spec badge */}
-                  <div className="absolute top-3 right-4 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-                    <span className="text-[8px] font-mono text-cyan-400 uppercase tracking-widest font-black">
+                <div className="aspect-video bg-zinc-900 border border-zinc-800 rounded-xl p-4 flex flex-col justify-between relative overflow-hidden">
+                  <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-zinc-400 font-medium">
                       Slide {currentSlideIndex + 1} of {canvasSlides.length}
                     </span>
                   </div>
 
                   {/* Slide Content */}
-                  <div className="flex flex-col gap-2 pt-2">
-                    <h3 className="text-xs font-mono font-bold uppercase tracking-wide text-slate-100 border-b border-cyan-500/20 pb-1 mr-12 text-left">
+                  <div className="flex flex-col gap-2 pt-1">
+                    <h3 className="text-xs font-semibold text-zinc-100 border-b border-zinc-800 pb-1.5 mr-16 text-left">
                       {canvasSlides[currentSlideIndex].title}
                     </h3>
-                    <ul className="list-disc pl-4 space-y-1.5 text-left text-[10px] text-slate-300 mt-1">
+                    <ul className="list-disc pl-4 space-y-1.5 text-left text-[11px] text-zinc-300 mt-1">
                       {canvasSlides[currentSlideIndex].bullets.map((bullet, idx) => (
                         <li key={idx} className="leading-snug">
                           {bullet}
@@ -355,21 +349,20 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                     </ul>
                   </div>
 
-                  {/* Slide Branding footer */}
-                  <div className="text-[7.5px] font-mono tracking-wider text-slate-500 flex justify-between uppercase mt-2">
-                    <span>JARVIS Presentation Layer</span>
-                    <span>Systems Compiled</span>
+                  <div className="text-[9px] font-mono text-zinc-500 flex justify-between uppercase mt-2">
+                    <span>Presentation</span>
+                    <span>Ready</span>
                   </div>
                 </div>
 
                 {/* Slides Navigator */}
                 <div className="flex items-center justify-between px-1">
-                  <div className="flex gap-1 items-center">
+                  <div className="flex gap-1.5 items-center">
                     <button
                       type="button"
                       onClick={() => setCurrentSlideIndex(prev => Math.max(0, prev - 1))}
                       disabled={currentSlideIndex === 0}
-                      className="w-8 h-8 rounded-full bg-slate-950 border border-cyan-500/20 hover:border-cyan-500/40 text-slate-400 hover:text-white flex items-center justify-center transition-all disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                      className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition-all disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                     >
                       <ChevronLeft size={14} />
                     </button>
@@ -377,7 +370,7 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                       type="button"
                       onClick={() => setCurrentSlideIndex(prev => Math.min(canvasSlides.length - 1, prev + 1))}
                       disabled={currentSlideIndex === canvasSlides.length - 1}
-                      className="w-8 h-8 rounded-full bg-slate-950 border border-cyan-500/20 hover:border-cyan-500/40 text-slate-400 hover:text-white flex items-center justify-center transition-all disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                      className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition-all disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -388,21 +381,20 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                         setProjectorIndex(currentSlideIndex);
                         setIsProjectorOpen(true);
                       }}
-                      className="ml-1 px-2.5 h-8 rounded-lg bg-slate-950/90 border border-cyan-500/30 hover:border-cyan-400 text-cyan-400 hover:text-cyan-300 text-[9px] font-black uppercase font-mono tracking-wider flex items-center gap-1 cursor-pointer transition-all"
-                      title="Present Slides in Fullscreen Projector"
+                      className="ml-1 px-2.5 h-7 rounded-lg bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-zinc-300 hover:text-white text-[10px] font-medium font-sans flex items-center gap-1 cursor-pointer transition-all"
+                      title="Present Slides in Fullscreen"
                     >
                       <Monitor size={11} />
                       Fullscreen
                     </button>
                   </div>
 
-                  {/* Elegant micro slide circles index */}
-                  <div className="flex gap-1.5">
+                  <div className="flex gap-1">
                     {canvasSlides.map((_, idx) => (
                       <span 
                         key={idx} 
-                        className={`h-1 rounded-full transition-all duration-300 ${
-                          idx === currentSlideIndex ? "w-4 bg-[#00f3ff]" : "w-1 bg-slate-700"
+                        className={`h-1.5 rounded-full transition-all duration-200 ${
+                          idx === currentSlideIndex ? "w-3 bg-zinc-300" : "w-1.5 bg-zinc-700"
                         }`}
                       />
                     ))}
@@ -410,14 +402,14 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                 </div>
               </div>
             ) : (
-              <p className="text-xs font-mono text-slate-500">No presentation slides configured in compiler.</p>
+              <p className="text-xs font-sans text-zinc-500">No presentation slides available.</p>
             )}
           </div>
         )}
       </div>
 
       {/* Action triggers bottom bar */}
-      <div className="flex items-center gap-2 border-t border-cyan-500/20 pt-3">
+      <div className="flex items-center gap-2 border-t border-zinc-800 pt-3">
         {activeCanvasTab === "slides" ? (
           <div className="flex-1 flex gap-2">
             <button
@@ -425,21 +417,21 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                 setProjectorIndex(currentSlideIndex);
                 setIsProjectorOpen(true);
               }}
-              className="flex-1 py-2.5 bg-[#00f3ff] hover:bg-[#00d8e6] text-black text-[10px] font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
+              className="flex-1 py-2 bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
             >
-              <Monitor size={13} strokeWidth={2.5} />
-              Open Presentation Link
+              <Monitor size={13} strokeWidth={2} />
+              Open Presentation
             </button>
             <button
               onClick={() => {
                 setIsSlidesExported(true);
                 setTimeout(() => setIsSlidesExported(false), 2400);
               }}
-              className="px-3 py-2.5 bg-slate-900 border border-cyan-500/30 text-slate-300 hover:text-white text-[10px] font-bold uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer"
-              title="Send to Google Slides"
+              className="px-3 py-2 bg-zinc-800 hover:bg-zinc-750 border border-zinc-700 text-zinc-200 hover:text-white text-xs font-medium rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              title="Sync Slides"
             >
-              {isSlidesExported ? <Check size={12} className="text-cyan-400" /> : <ArrowRight size={12} />}
-              <span>Sync Google</span>
+              {isSlidesExported ? <Check size={12} className="text-emerald-400" /> : <ArrowRight size={12} />}
+              <span>Sync</span>
             </button>
           </div>
         ) : (
@@ -451,18 +443,18 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
                 alert(`${activeCanvasTab === "coding" ? "Code" : "Document text"} copied to clipboard!`);
               }
             }}
-            className="flex-1 py-2.5 bg-[#00f3ff] hover:bg-[#00d8e6] text-black text-[10px] font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+            className="flex-1 py-2 bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
           >
             <Copy size={13} />
-            Copy Current Document
+            Copy Document
           </button>
         )}
         
         <button
           onClick={() => {
-            alert("Workspace active pipeline synchronization completed successfully.");
+            alert("Workspace synchronization completed.");
           }}
-          className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-slate-300 hover:text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition-all cursor-pointer"
+          className="px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 hover:text-white text-xs font-medium rounded-xl transition-all cursor-pointer"
         >
           Check Sync
         </button>
@@ -470,58 +462,54 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
 
       {/* Cinematic Fullscreen Presentation Projector Overlay */}
       {isProjectorOpen && canvasSlides && canvasSlides.length > 0 && (
-        <div className="fixed inset-0 z-[99999] bg-black/95 backdrop-blur-md flex flex-col justify-between p-6 sm:p-12 text-white font-sans overflow-hidden animate-in fade-in duration-300">
+        <div className="fixed inset-0 z-[99999] bg-black/95 backdrop-blur-md flex flex-col justify-between p-6 sm:p-10 text-zinc-100 font-sans overflow-hidden animate-in fade-in duration-200">
           
           {/* Header controls */}
-          <div className="flex items-center justify-between border-b border-cyan-500/20 pb-4">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 bg-cyan-500/10 border border-cyan-500/30 rounded-xl flex items-center justify-center text-cyan-400">
-                <Monitor size={18} />
+              <div className="w-8 h-8 bg-zinc-800 border border-zinc-700 rounded-lg flex items-center justify-center text-zinc-300">
+                <Monitor size={16} />
               </div>
               <div>
-                <h2 className="text-xs sm:text-sm font-black uppercase tracking-widest text-[#00f3ff]">
-                  JARVIS Cinematic Projector
+                <h2 className="text-xs sm:text-sm font-semibold text-zinc-100">
+                  Presentation View
                 </h2>
-                <p className="text-[9px] font-mono text-slate-400 uppercase tracking-widest leading-none mt-1">
-                  Active Presentation: {generationPrompt}
+                <p className="text-[10px] text-zinc-400 truncate max-w-sm mt-0.5">
+                  {generationPrompt}
                 </p>
               </div>
             </div>
             
             <button
               onClick={() => setIsProjectorOpen(false)}
-              className="p-2.5 rounded-full bg-slate-900 border border-cyan-500/30 hover:bg-slate-800 hover:border-rose-500/40 text-slate-400 hover:text-white transition-all cursor-pointer active:scale-90 flex items-center justify-center"
-              title="Close System Projector"
+              className="p-2 rounded-lg bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-all cursor-pointer"
+              title="Close Fullscreen"
             >
-              <X size={18} />
+              <X size={16} />
             </button>
           </div>
 
           {/* Core Slide Stage */}
           <div className="flex-1 flex items-center justify-center py-6">
-            <div className="w-full max-w-4xl aspect-[16/10] bg-slate-950/80 border-2 border-[#00f3ff]/30 rounded-[32px] p-8 sm:p-12 flex flex-col justify-between relative overflow-hidden animate-in zoom-in-95 duration-300">
-              
-              {/* Subtle tech grid lines in background */}
-              <div className="absolute inset-0 bg-[linear-gradient(rgba(0,243,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(0,243,255,0.02)_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none" />
+            <div className="w-full max-w-4xl aspect-[16/10] bg-zinc-900 border border-zinc-800 rounded-2xl p-8 sm:p-12 flex flex-col justify-between relative overflow-hidden shadow-2xl">
               
               {/* Slide Counter Info Badge */}
               <div className="absolute top-6 right-8 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                <span className="text-[10px] font-mono text-cyan-400 uppercase tracking-wider font-extrabold bg-cyan-950/40 border border-cyan-800/30 px-3 py-1 rounded-full">
+                <span className="text-xs font-mono text-zinc-400 font-medium bg-zinc-800 border border-zinc-700 px-3 py-1 rounded-full">
                   Slide {projectorIndex + 1} of {canvasSlides.length}
                 </span>
               </div>
 
               {/* Main Text Content */}
-              <div className="flex flex-col gap-6 text-left max-w-3xl">
-                <h1 className="text-xl sm:text-3xl font-black font-mono tracking-tight text-white border-b border-cyan-500/20 pb-3 uppercase pr-20 leading-tight">
+              <div className="flex flex-col gap-4 text-left max-w-3xl">
+                <h1 className="text-xl sm:text-2xl font-bold text-zinc-100 border-b border-zinc-800 pb-3 pr-20 leading-tight">
                   {canvasSlides[projectorIndex].title}
                 </h1>
                 
-                <ul className="space-y-4 sm:space-y-6 text-left pl-2 mt-4">
+                <ul className="space-y-3 sm:space-y-4 text-left pl-2 mt-2">
                   {canvasSlides[projectorIndex].bullets.map((bullet, idx) => (
-                    <li key={idx} className="flex items-start gap-4 text-sm sm:text-lg text-slate-200 font-sans leading-relaxed animate-in slide-in-from-left-4 duration-300 delay-75">
-                      <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 mt-2 flex-shrink-0" />
+                    <li key={idx} className="flex items-start gap-3 text-sm sm:text-base text-zinc-200 font-sans leading-relaxed">
+                      <span className="w-2 h-2 rounded-full bg-zinc-400 mt-2 flex-shrink-0" />
                       <span>{bullet}</span>
                     </li>
                   ))}
@@ -529,43 +517,43 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
               </div>
 
               {/* Slide Footer */}
-              <div className="flex items-center justify-between text-[10px] font-mono tracking-wider text-slate-500 border-t border-cyan-500/20 pt-4 uppercase">
-                <span className="flex items-center gap-1.5"><span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-pulse" /> JARVIS NEURAL SYNTAX</span>
-                <span>GLOBAL COMPILATION MATRIX</span>
+              <div className="flex items-center justify-between text-xs font-mono text-zinc-500 border-t border-zinc-800 pt-3">
+                <span>JARVIS Presentation</span>
+                <span>Slide Mode</span>
               </div>
             </div>
           </div>
 
           {/* Bottom Controls Panel */}
-          <div className="flex items-center justify-between border-t border-cyan-500/20 pt-4 pb-2">
+          <div className="flex items-center justify-between border-t border-zinc-800 pt-3 pb-1">
             <div className="flex gap-2">
               <button
                 onClick={() => setProjectorIndex(prev => Math.max(0, prev - 1))}
                 disabled={projectorIndex === 0}
-                className="px-5 py-3 rounded-2xl bg-slate-900 border border-cyan-500/20 text-slate-300 hover:text-white disabled:opacity-20 flex items-center gap-2 transition-all cursor-pointer active:scale-95 disabled:pointer-events-none"
+                className="px-4 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-200 hover:text-white disabled:opacity-30 flex items-center gap-2 transition-all cursor-pointer disabled:pointer-events-none text-xs font-medium"
               >
-                <ChevronLeft size={16} />
-                <span className="text-[11px] font-black uppercase tracking-wider font-mono">Previous</span>
+                <ChevronLeft size={15} />
+                <span>Previous</span>
               </button>
               
               <button
                 onClick={() => setProjectorIndex(prev => Math.min(canvasSlides.length - 1, prev + 1))}
                 disabled={projectorIndex === canvasSlides.length - 1}
-                className="px-5 py-3 rounded-2xl bg-slate-900 border border-cyan-500/20 text-slate-300 hover:text-white disabled:opacity-20 flex items-center gap-2 transition-all cursor-pointer active:scale-95 disabled:pointer-events-none"
+                className="px-4 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-200 hover:text-white disabled:opacity-30 flex items-center gap-2 transition-all cursor-pointer disabled:pointer-events-none text-xs font-medium"
               >
-                <span className="text-[11px] font-black uppercase tracking-wider font-mono">Next</span>
-                <ChevronRight size={16} />
+                <span>Next</span>
+                <ChevronRight size={15} />
               </button>
             </div>
 
             {/* Middle Slide indicator dots */}
-            <div className="hidden sm:flex gap-2">
+            <div className="hidden sm:flex gap-1.5">
               {canvasSlides.map((_, idx) => (
                 <button
                   key={idx}
                   onClick={() => setProjectorIndex(idx)}
-                  className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer ${
-                    idx === projectorIndex ? "w-8 bg-[#00f3ff]" : "w-2.5 bg-slate-800 hover:bg-slate-700"
+                  className={`h-2 rounded-full transition-all duration-200 cursor-pointer ${
+                    idx === projectorIndex ? "w-6 bg-zinc-200" : "w-2 bg-zinc-700 hover:bg-zinc-600"
                   }`}
                   title={`Jump to slide ${idx + 1}`}
                 />
@@ -574,9 +562,9 @@ export const InlineWorkspaceCard: React.FC<InlineWorkspaceCardProps> = ({
 
             <button
               onClick={() => setIsProjectorOpen(false)}
-              className="px-6 py-3 rounded-2xl bg-rose-600/10 border border-rose-500/30 text-rose-400 hover:bg-rose-600/20 text-[11px] font-black uppercase tracking-wider font-mono cursor-pointer transition-all active:scale-95"
+              className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 hover:text-white text-xs font-medium cursor-pointer transition-all"
             >
-              Exit Projector
+              Exit Fullscreen
             </button>
           </div>
         </div>

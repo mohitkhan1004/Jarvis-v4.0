@@ -9,31 +9,67 @@ import { Check, Copy, Play } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { InteractiveSortableTable } from "./InteractiveSortableTable";
 import mermaid from "mermaid";
+import { CodePreviewModal } from "./modals/CodePreviewModal";
 
-interface MathRendererProps {
-  text: string;
-  onRunCode?: (code: string, language: string) => void;
-  isLight?: boolean;
-}
+// SECURITY REQUIREMENT: Confirm Mermaid explicitly uses strict securityLevel
+mermaid.initialize({
+  startOnLoad: false,
+  securityLevel: "strict",
+  theme: "dark",
+});
 
-// Mermaid component (kept for compatibility)
+// Mermaid component (kept for compatibility with strict security and zero innerHTML)
 const Mermaid = ({ chart }: { chart: string }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
   
   React.useEffect(() => {
+    let isMounted = true;
     if (containerRef.current) {
-      mermaid.render(`mermaid-${Math.random().toString(36).substr(2, 9)}`, chart).then(({ svg }) => {
-        if (containerRef.current) {
-          containerRef.current.innerHTML = svg;
+      const renderId = `mermaid-${Math.random().toString(36).substring(2, 9)}`;
+      mermaid.render(renderId, chart).then(({ svg }) => {
+        if (isMounted && containerRef.current) {
+          containerRef.current.replaceChildren();
+          // SECURITY REQUIREMENT: Never render raw user text with innerHTML; parse SVG safely with DOMParser
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(svg, "image/svg+xml");
+          const svgEl = doc.documentElement;
+          if (svgEl && svgEl.tagName.toLowerCase() === "svg") {
+            containerRef.current.appendChild(document.importNode(svgEl, true));
+          }
         }
-      }).catch(e => console.error("Mermaid render error", e));
+      }).catch(e => {
+        console.error("Mermaid render error", e);
+        if (isMounted && containerRef.current) {
+          containerRef.current.replaceChildren();
+          const notice = document.createElement("div");
+          notice.className = "text-xs font-mono text-red-400 p-2";
+          notice.textContent = `Mermaid Render Error: ${e?.message || "Invalid diagram syntax"}`;
+          containerRef.current.appendChild(notice);
+        }
+      });
     }
+
+    return () => {
+      isMounted = false;
+    };
   }, [chart]);
 
   return <div ref={containerRef} className="my-4 p-4 rounded-xl border border-cyan-500/20 bg-[#030612]/80 overflow-x-auto flex justify-center" />;
 };
 
+export interface MathRendererProps {
+  text: string;
+  onRunCode?: (code: string, language: string) => void;
+  isLight?: boolean;
+}
+
 export const MathRenderer: React.FC<MathRendererProps> = ({ text, onRunCode, isLight }) => {
+  const [modalState, setModalState] = useState<{ isOpen: boolean; code: string; language: string }>({
+    isOpen: false,
+    code: '',
+    language: ''
+  });
+
   if (!text) return null;
 
   return (
@@ -75,6 +111,16 @@ export const MathRenderer: React.FC<MathRendererProps> = ({ text, onRunCode, isL
               setTimeout(() => setCopied(false), 2000);
             };
 
+            const isRunnable = ['javascript', 'js', 'typescript', 'ts', 'html', 'css', 'python', 'sql', 'svg', 'xml', 'json'].includes(language.toLowerCase());
+
+            const handleRun = () => {
+              if (onRunCode) {
+                onRunCode(codeString, language);
+              } else {
+                setModalState({ isOpen: true, code: codeString, language });
+              }
+            };
+
             return (
               <div className={`my-4 rounded-xl overflow-hidden border ${isLight ? 'border-slate-200 shadow-sm' : 'border-slate-800 shadow-xl bg-[#0b101b]'}`}>
                 <div className={`flex items-center justify-between px-4 py-2 border-b ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800'}`}>
@@ -82,10 +128,10 @@ export const MathRenderer: React.FC<MathRendererProps> = ({ text, onRunCode, isL
                     {language || 'CODE'}
                   </span>
                   <div className="flex items-center gap-2">
-                    {onRunCode && ['javascript', 'js', 'typescript', 'ts', 'html', 'python'].includes(language.toLowerCase()) && (
+                    {isRunnable && (
                       <button
-                        onClick={() => onRunCode(codeString, language)}
-                        className={`flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-wider px-2.5 py-1 rounded-md transition-colors ${
+                        onClick={handleRun}
+                        className={`flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-wider px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
                           isLight 
                             ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200' 
                             : 'text-[#00f3ff] bg-cyan-950/40 hover:bg-cyan-900/60 border border-cyan-500/20'
@@ -194,6 +240,14 @@ export const MathRenderer: React.FC<MathRendererProps> = ({ text, onRunCode, isL
           p: ({ node, ...props }) => <p className={`leading-relaxed text-[13px] my-2 last:mb-0 ${isLight ? 'text-slate-800' : 'text-slate-200'}`} {...props} />,
         }}
       />
+      {modalState.isOpen && (
+        <CodePreviewModal
+          isOpen={modalState.isOpen}
+          onClose={() => setModalState({ isOpen: false, code: '', language: '' })}
+          code={modalState.code}
+          language={modalState.language}
+        />
+      )}
     </div>
   );
 };

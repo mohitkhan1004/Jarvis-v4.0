@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 
 interface FluidOrbProps {
-  status: "idle" | "listening" | "speaking" | "thinking";
+  status: "idle" | "listening" | "speaking" | "thinking" | "sleeping" | "processing" | "off";
   emotion?: string;
 }
 
@@ -42,7 +42,13 @@ export default function FluidOrb({ status, emotion = "normal" }: FluidOrbProps) 
         let scale = 1;
         let glowOpacity = 0.5;
 
-        if (status === "speaking") {
+        if (status === "off") {
+          // Orb turns off during model fallback switch
+          scale = 0.55;
+          glowOpacity = 0.05;
+          targetSpeakerVolume = 0;
+          targetMicVolume = 0;
+        } else if (status === "speaking") {
           // Speak pulse (active and aggressive)
           const normalizedVol = Math.min(Math.max(currentSpeakerVolume / 100, 0), 1);
           // Base scale 1, max scale 1.6
@@ -89,44 +95,44 @@ export default function FluidOrb({ status, emotion = "normal" }: FluidOrbProps) 
   }, [status]);
 
   // Determine colors based on emotion and status
-  let orbColor1 = "#00f3ff"; // Default Cyan
-  let orbColor2 = "#0055ff";
-  let glowColor = "rgba(0, 243, 255, 0.5)";
+  let orbColor1 = "#e2e8f0"; // Clean Pearl / Slate
+  let orbColor2 = "#94a3b8";
+  let glowColor = "rgba(226, 232, 240, 0.4)";
 
   if (status === "listening") {
     orbColor1 = "#10b981"; // Emerald
     orbColor2 = "#059669";
-    glowColor = "rgba(16, 185, 129, 0.6)";
+    glowColor = "rgba(16, 185, 129, 0.5)";
   } else if (status === "thinking") {
-    orbColor1 = "#d946ef"; // Fuchsia/Purple
-    orbColor2 = "#7c3aed"; // Violet
-    glowColor = "rgba(168, 85, 247, 0.7)";
+    orbColor1 = "#cbd5e1"; // Slate white/silver pulse
+    orbColor2 = "#64748b";
+    glowColor = "rgba(148, 163, 184, 0.5)";
   } else if (status === "speaking") {
     if (emotion === "happy" || emotion === "laughing") {
       orbColor1 = "#34d399";
       orbColor2 = "#059669";
-      glowColor = "rgba(52, 211, 153, 0.6)";
+      glowColor = "rgba(52, 211, 153, 0.5)";
     } else if (emotion === "angry") {
       orbColor1 = "#f87171";
       orbColor2 = "#dc2626";
-      glowColor = "rgba(248, 113, 113, 0.6)";
+      glowColor = "rgba(248, 113, 113, 0.5)";
     } else if (emotion === "love") {
       orbColor1 = "#f472b6";
       orbColor2 = "#db2777";
-      glowColor = "rgba(244, 114, 182, 0.6)";
+      glowColor = "rgba(244, 114, 182, 0.5)";
     } else if (emotion === "cry") {
-      orbColor1 = "#60a5fa";
-      orbColor2 = "#2563eb";
-      glowColor = "rgba(96, 165, 250, 0.6)";
+      orbColor1 = "#94a3b8";
+      orbColor2 = "#64748b";
+      glowColor = "rgba(148, 163, 184, 0.5)";
     } else if (emotion === "surprised") {
       orbColor1 = "#fbbf24";
       orbColor2 = "#d97706";
-      glowColor = "rgba(251, 191, 36, 0.6)";
+      glowColor = "rgba(251, 191, 36, 0.5)";
     } else {
-      // Default Speaking (Electric Blue/Cyan)
-      orbColor1 = "#22d3ee"; // Cyan
-      orbColor2 = "#3b82f6"; // Blue
-      glowColor = "rgba(34, 211, 238, 0.7)";
+      // Default Speaking (Clean Minimalist Pearl / Slate Glow)
+      orbColor1 = "#f8fafc"; // Soft white
+      orbColor2 = "#94a3b8"; // Slate
+      glowColor = "rgba(241, 245, 249, 0.5)";
     }
   }
 

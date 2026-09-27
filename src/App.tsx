@@ -1,5 +1,5 @@
 import { annotatePdf } from "./utils/pdfAnnotator";
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from "react";
 import { useVoiceEngine } from './hooks/useVoiceEngine';
 import { useJarvisAI } from './hooks/useJarvisAI';
 import TextareaAutosize from "react-textarea-autosize";
@@ -14,17 +14,6 @@ import { AttachmentSheet } from "./components/chat/AttachmentSheet";
 import { SystemAsleepOverlay } from "./components/modals/SystemAsleepOverlay";
 import { PDFProcessingOverlay } from "./components/modals/PDFProcessingOverlay";
 import { pageVariants, slideHorizontalVariants, settingsContainerVariants, settingsItemVariants } from "./lib/motion";
-import Prism from "prismjs";
-import "prismjs/themes/prism-tomorrow.css";
-// Load general language components for Prism syntax highlighting
-import "prismjs/components/prism-bash";
-import "prismjs/components/prism-css";
-import "prismjs/components/prism-javascript";
-import "prismjs/components/prism-json";
-import "prismjs/components/prism-markup";
-import "prismjs/components/prism-typescript";
-import "prismjs/components/prism-python";
-import "prismjs/components/prism-sql";
 import {
   MessageSquare, MoreVertical, GitFork, RotateCcw, Lightbulb,
   Sparkles,
@@ -33,6 +22,8 @@ import {
   VolumeX,
   Plus,
   Trash2,
+  Clock,
+  Calendar,
   Settings,
   Image as ImageIcon,
   ExternalLink,
@@ -89,7 +80,9 @@ import {
   AlertCircle,
   Cpu,
   FileText,
-  Download
+  Download,
+  CalendarClock,
+  Plug
 } from "lucide-react";
 
 import { Message } from "./types";
@@ -109,7 +102,13 @@ import {
   getUserDocId,
   handleFirestoreError,
   OperationType,
-  logout
+  logout,
+  checkUserAuthorization,
+  submitAccessRequest,
+  isUserAdmin,
+  ADMIN_EMAIL,
+  getDriveToken,
+  clearAllWorkspaceTokens
 } from "./firebase";
 import {
   syncUserProfileToCloud,
@@ -133,7 +132,10 @@ import {
   recoverAllJarvisBehaviorRulesFromCloud,
   syncVoiceMessageToCloud,
   deleteVoiceMessageFromCloud,
-  recoverAllVoiceMessagesFromCloud
+  recoverAllVoiceMessagesFromCloud,
+  syncScheduledTaskToCloud,
+  deleteScheduledTaskFromCloud,
+  recoverAllScheduledTasksFromCloud
 } from './services/cloudSync';
 import FluidOrb from "./components/FluidOrb";
 import { renderMathAndRichStyles as renderMathAndRichStylesKaTeX } from "./components/MathRenderer";
@@ -145,6 +147,7 @@ import {
 } from "./components/MediaAnalysisCards";
 import { translations } from "./translations";
 import GoogleWorkspaceDashboard from "./components/GoogleWorkspaceDashboard";
+import ConnectorsAndToolsDashboard from "./components/ConnectorsAndToolsDashboard";
 import WeatherWidget from "./components/WeatherWidget";
 import FluidTypewriter from "./components/FluidTypewriter";
 import { ThoughtProcessCard } from "./components/ThoughtProcessCard";
@@ -155,2981 +158,18 @@ import { OnboardingModal } from "./components/modals/OnboardingModal";
 import { RenameDialog, DeleteDialog, LogoutModal } from "./components/modals/ConfirmDialogs";
 import { AddCharacteristicModal } from "./components/modals/AddCharacteristicModal";
 import { HistoryDrawer } from "./components/modals/HistoryDrawer";
-
-interface ChatMessageContentProps {
-  text: string;
-  sender?: string;
-  latestPdfUrl?: string | null;
-}
-
-function getLanguageMandatePrompt(lang: "English" | "Hindi" | "Bengali" | "Benglish" | "Mix", isForVoice = false): string {
-  const dynamicRules = `
-DYNAMIC LANGUAGE ADAPTIVITY MANDATE: In addition to the designated language setting, you MUST be dynamically adaptive to the user's explicit language commands on the fly. 
-- If the user tells you "talk to me in Bengali", "বাংলায় বলো", "speak Bengali", "Bengali please", switch to native script Bengali!
-- If they tell you "speak Benglish", "Bengali english speaking", or "Benglish me bolo", switch to Benglish (Bengali written phonetically in English/Latin letters, e.g., 'Kemon acho?', 'Kire, ki khobor?').
-- If they tell you "speak Hindi", "Hindi me baat karo", "Hinglish please", switch to Hinglish (Hindi written phonetically in English/Latin letters, e.g., 'Aap kaise hain?', 'Kya chal raha hai?').
-- If they tell you "speak English", "talk in English", return to standard English!
-- If the user talks in a mix of languages, respond in that mixed language style naturally (like talking in mix language). Always match the user ordered language prompt immediately!`;
-
-  if (lang === "Bengali") {
-    return isForVoice 
-      ? `LANGUAGE MANDATE: You MUST speak, converse, and reply fully in natural, authentic Indian Bengali (West Bengal style, not Bangladeshi style) written exclusively using the native Bengali script (e.g. 'বাংলা', 'কিরে কেমন আছিস?', 'কেমন আছো?', 'আমি ভালো আছি'). NEVER write using transliterated English/Latin script (commonly known as 'Banglish'). Write fully in native Bengali Unicode characters so the text-to-speech engine speaks it natively. Ensure your vocabulary and phrasing conform strictly to Indian Bengali standard usage. ${dynamicRules}`
-      : `LANGUAGE MANDATE: You MUST speak, converse, and reply fully in natural, authentic Indian Bengali (West Bengal style, not Bangladeshi style) written exclusively using the native Bengali script (e.g. 'বাংলা', 'কিরে কেমন আছিস?', 'কেমন আছো?', 'আমি ভালো আছি'). NEVER write using transliterated English/Latin script (commonly known as 'Banglish'). Write fully in native Bengali Unicode characters. Ensure your vocabulary and phrasing conform strictly to Indian Bengali standard usage. Be conversant and warm. ${dynamicRules}`;
-  } else if (lang === "Benglish") {
-    return `LANGUAGE MANDATE: You MUST speak, converse, and reply fully in natural, authentic Benglish (Bengali language written exclusively using Latin/English characters, e.g. 'kire kemon achis?', 'tui ki korchis?', 'ami bhalo achi buddy!'). NEVER write using native Bengali script characters. Write phonetically in Latin keyboard letters so it is extremely easy to read. ${dynamicRules}`;
-  } else if (lang === "Hindi") {
-    return isForVoice
-      ? `LANGUAGE MANDATE: You MUST speak, converse, and reply fully in transliterated Hindi language written using only the Latin/English script (commonly known as 'Hinglish', e.g., 'Aap kaise hain, kya chal raha hai?', 'Main bilkul thik hoon, aap batayein'). NEVER write using the Hindi/Devanagari script alphabets (e.g., do not write 'कैसे हैं'); you must write the words phonetically in English keyboard letters. ${dynamicRules}`
-      : `LANGUAGE MANDATE: You MUST speak, converse, and reply fully in transliterated Hindi language written using only the Latin/English script (commonly known as 'Hinglish', e.g., 'Aap kaise hain, kya chal raha hai?', 'Main bilkul thik hoon, aap batayein'). NEVER write using the Hindi/Devanagari script alphabets (e.g., do not write 'कैसे हैं'); write phonetically using English/Latin alphabets. Be conversational. ${dynamicRules}`;
-  } else if (lang === "Mix") {
-    return `LANGUAGE MANDATE: You MUST speak, converse, and reply in a natural mix of languages (blend of English, Hindi/Hinglish, and Bengali/Benglish). Talk in a warm, friendly, mixed colloquial style, swapping between Hindi, Bengali, and English, mimicking a supportive and bilingual buddy. ${dynamicRules}`;
-  } else {
-    return `LANGUAGE MANDATE: You MUST speak, converse, and reply fully in natural English. Keep it clean, human-like, elegant, and friendly. Avoid overly formal or robotic speech. ${dynamicRules}`;
-  }
-}
-
-function cleanMathLaTeX(s: string): string {
-  s = s.replace(/\\quad\b/g, "  ");
-  s = s.replace(/\\qquad\b/g, "    ");
-  s = s.replace(/\\circ\b/g, "°");
-  s = s.replace(/\\degree\b/g, "°");
-
-  // Handle fractions recursively to resolve nested \frac{}{}
-  let prev;
-  do {
-    prev = s;
-    s = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)");
-  } while (s !== prev);
-
-  // Handle square roots recursively
-  do {
-    prev = s;
-    s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, "√($1)");
-  } while (s !== prev);
-  s = s.replace(/\\sqrt\b/g, "√");
-
-  // Subscript conversion for common characters
-  const subscriptMap: Record<string, string> = {
-    '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉',
-    'a': 'ₐ', 'e': 'ₑ', 'h': 'ₕ', 'i': 'ᵢ', 'j': 'ⱼ', 'k': 'ₖ', 'l': 'ₗ', 'm': 'ₘ', 'n': 'ₙ', 'o': 'ₒ',
-    'p': 'ₚ', 'r': 'ᵣ', 's': 'ₛ', 't': 'ₜ', 'u': 'ᵤ', 'v': 'ᵥ', 'x': 'ₓ'
-  };
-  s = s.replace(/_([0-9aehijklmnoprstuvx])/g, (_, char) => subscriptMap[char] || `_${char}`);
-
-  // Common mathematical symbols
-  s = s.replace(/\\cdot\b/g, " • ");
-  s = s.replace(/\\times\b/g, " × ");
-  s = s.replace(/\\div\b/g, " ÷ ");
-  s = s.replace(/\\int\b/g, "∫");
-  s = s.replace(/\\ln\b/g, "ln");
-  s = s.replace(/\\sin\b/g, "sin");
-  s = s.replace(/\\cos\b/g, "cos");
-  s = s.replace(/\\tan\b/g, "tan");
-  s = s.replace(/\\sec\b/g, "sec");
-  s = s.replace(/\\pi\b/g, "π");
-  s = s.replace(/\\Delta\b/g, "∆");
-  s = s.replace(/\\theta\b/g, "θ");
-  s = s.replace(/\\alpha\b/g, "α");
-  s = s.replace(/\\beta\b/g, "β");
-  s = s.replace(/\\gamma\b/g, "γ");
-  s = s.replace(/\\infty\b|\\infinity\b/g, "∞");
-  s = s.replace(/\\approx\b/g, "≈");
-  s = s.replace(/\\neq\b/g, "≠");
-  s = s.replace(/\\le\b|\\leq\b/g, "≤");
-  s = s.replace(/\\ge\b|\\geq\b/g, "≥");
-  s = s.replace(/\\deg\b/g, "°");
-
-  // Super-script conversion for common characters
-  const superscriptMap: Record<string, string> = {
-    '2': '²', '3': '³', 'n': 'ⁿ', 'x': 'ˣ', 'y': 'ʸ'
-  };
-  s = s.replace(/\^([23nxy])/g, (_, char) => superscriptMap[char] || `^${char}`);
-
-  // Strip LaTeX double backslashes
-  s = s.replace(/\\([a-zA-Z]+)\b/g, "$1");
-  
-  // Remove the $ signs if they surround equations
-  s = s.replace(/\$([^$]+)\$/g, "$1");
-
-  return s;
-}
-
-// Interactive Premium Link Component with Hover Effects & Google Favicon API
-function LinkWithFavicon({ url, label }: { url: string; label: string; key?: string | number }) {
-  let hostname = "";
-  try {
-    const parsed = new URL(url);
-    hostname = parsed.hostname;
-  } catch (_) {
-    const match = url.match(/^(?:https?:\/\/)?(?:www\.)?([^\/\s]+)/i);
-    hostname = match ? match[1] : url;
-  }
-
-  const cleanHostname = hostname.replace(/^www\./i, "");
-  const faviconUrl = `https://www.google.com/s2/favicons?sz=64&domain=${cleanHostname}`;
-
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-1.5 px-2 py-0.5 mx-1 rounded bg-blue-500/10 hover:bg-blue-500/20 text-[#38bdf8] hover:text-[#7dd3fc] font-sans font-semibold transition-all duration-300 border border-blue-500/20 hover:border-blue-500/40 align-middle underline decoration-blue-500/30 hover:decoration-blue-500/80 cursor-pointer text-xs"
-    >
-      <img
-        src={faviconUrl}
-        alt=""
-        referrerPolicy="no-referrer"
-        onError={(e) => { (e.target as HTMLElement).style.display = "none";
-        }}
-        className="w-3.5 h-3.5 object-contain rounded shrink-0"
-      />
-      <span className="truncate max-w-[200px]">{label}</span>
-      <ExternalLink size={11} className="shrink-0 stroke-[2.5] opacity-80" />
-    </a>
-  );
-}
-
-// Tokenizing Parser for Links inside Leaves of Formatting tree
-function parseTextWithLinks(text: string): React.ReactNode {
-  if (!text) return "";
-
-  // Split by standard Markdown link notation: [label](url)
-  const mdParts = text.split(/(\[[^\]]+\]\(\s*https?:\/\/[^\s)]+\))/g);
-  const result: React.ReactNode[] = [];
-
-  mdParts.forEach((part, index) => {
-    const mdMatch = part.match(/^\[([^\]]+)\]\(\s*(https?:\/\/[^\s)]+)\)$/);
-    if (mdMatch) {
-      const label = mdMatch[1];
-      const url = mdMatch[2].trim();
-      result.push(<LinkWithFavicon key={`md-${index}`} url={url} label={label} />);
-    } else {
-      // Parse plain raw URLs
-      const rawUrlParts = part.split(/(https?:\/\/[^\s()<>]+)/g);
-      rawUrlParts.forEach((subPart, subIdx) => {
-        const isUrl = /^https?:\/\/[^\s()<>]+$/.test(subPart);
-        if (isUrl) {
-          result.push(<LinkWithFavicon key={`raw-${index}-${subIdx}`} url={subPart} label={subPart} />);
-        } else {
-          result.push(subPart);
-        }
-      });
-    }
-  });
-
-  return <>{result}</>;
-}
-
-// A gorgeous, resilient, publication-quality mathematical equation renderer in React.
-// It parses standard LaTeX blocks recursively and renders proper mathematical physical alignment using CSS Flexbox.
-const GREEK_MATH_SYMBOLS: Record<string, string> = {
-  "\\Delta": "Δ", "\\Sigma": "Σ", "\\Omega": "Ω", "\\Pi": "Π", "\\Phi": "Φ", "\\Theta": "Θ", "\\Lambda": "Λ", "\\Psi": "Ψ", "\\Gamma": "Γ", "\\Xi": "Ξ", "\\Upsilon": "Υ",
-  "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ", "\\epsilon": "ε", "\\theta": "θ", "\\lambda": "λ", "\\mu": "μ", "\\nu": "ν", "\\pi": "π", "\\sigma": "σ", "\\tau": "τ", "\\omega": "ω", "\\phi": "φ", "\\rho": "ρ", "\\eta": "η", "\\zeta": "ζ", "\\chi": "χ", "\\psi": "ψ", "\\kappa": "κ", "\\xi": "ξ", "\\upsilon": "υ",
-  "\\left": "", "\\right": "", "\\quad": "  ", "\\qquad": "    ", "\\circ": "°", "\\degree": "°", "\\deg": "°",
-  "\\cos": "cos", "\\sin": "sin", "\\tan": "tan", "\\sec": "sec", "\\csc": "csc", "\\cot": "cot", "\\ln": "ln", "\\log": "log",
-  "\\implies": "⟹", "\\iff": "⟺", "\\to": "→", "\\gets": "←",
-  "\\int": "∫", "\\sum": "∑", "\\prod": "∏", "\\lim": "lim", "\\infty": "∞", "\\approx": "≈", "\\neq": "≠", "\\ne": "≠", "\\leq": "≤", "\\le": "≤", "\\geq": "≥", "\\ge": "≥", "\\times": "×", "\\div": "÷", "\\cdot": "•", "\\pm": "±", "\\mp": "∓", "\\in": "∈", "\\notin": "∉", "\\subset": "⊂", "\\cup": "∪", "\\cap": "∩", "\\partial": "∂", "\\nabla": "∇", "\\hbar": "ℏ", "\\forall": "∀", "\\exists": "∃", "\\because": "∵", "\\therefore": "∴"
-};
-
-function parseLaTeXStringToReact(str: string): React.ReactNode[] {
-  if (!str) return [];
-  const nodes: React.ReactNode[] = [];
-  let i = 0;
-  
-  const findCurlyBraceContent = (startIdx: number): { content: string; nextIdx: number } | null => {
-    if (str[startIdx] !== '{') return null;
-    let depth = 0;
-    for (let j = startIdx; j < str.length; j++) {
-      if (str[j] === '{') depth++;
-      else if (str[j] === '}') {
-        depth--;
-        if (depth === 0) {
-          return { content: str.substring(startIdx + 1, j), nextIdx: j + 1 };
-        }
-      }
-    }
-    return null;
-  };
-
-  while (i < str.length) {
-    // 1. Check for Matrix structures (e.g., \begin{matrix} ... \end{matrix})
-    const matrixMatch = str.substring(i).match(/^\\begin\{(matrix|pmatrix|bmatrix|vmatrix)\}([\s\S]*?)\\end\{\1\}/);
-    if (matrixMatch) {
-      const type = matrixMatch[1];
-      const content = matrixMatch[2];
-      const rows = content.split("\\\\").map(row => row.split("&").map(cell => cell.trim()));
-      
-      const tableElement = (
-        <table className="inline-table align-middle mx-1 border-collapse my-0.5">
-          <tbody>
-            {rows.map((row, rIdx) => (
-              <tr key={rIdx}>
-                {row.map((cell, cIdx) => (
-                  <td key={cIdx} className="px-1.5 py-0.5 text-center font-serif text-[11px] italic tracking-wide">
-                    {parseLaTeXStringToReact(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      );
-      
-      const wrapperClasses = "inline-flex items-center align-middle mx-0.5 font-serif text-cyan-200";
-      let matrixNode;
-      if (type === "pmatrix") {
-        matrixNode = (
-          <div className={wrapperClasses}>
-            <span className="text-sm sm:text-base font-light select-none text-[#00f3ff]/70 mr-0.5 leading-none">(</span>
-            {tableElement}
-            <span className="text-sm sm:text-base font-light select-none text-[#00f3ff]/70 ml-0.5 leading-none">)</span>
-          </div>
-        );
-      } else if (type === "bmatrix") {
-        matrixNode = (
-          <div className={wrapperClasses}>
-            <span className="text-sm sm:text-base font-light select-none text-[#00f3ff]/70 mr-0.5 leading-none">[</span>
-            {tableElement}
-            <span className="text-sm sm:text-base font-light select-none text-[#00f3ff]/70 ml-0.5 leading-none">]</span>
-          </div>
-        );
-      } else if (type === "vmatrix") {
-        matrixNode = (
-          <div className={wrapperClasses}>
-            <span className="text-sm sm:text-base font-light select-none text-[#00f3ff]/70 mr-0.5 leading-none">|</span>
-            {tableElement}
-            <span className="text-sm sm:text-base font-light select-none text-[#00f3ff]/70 ml-0.5 leading-none">|</span>
-          </div>
-        );
-      } else {
-        matrixNode = <div className={wrapperClasses}>{tableElement}</div>;
-      }
-      
-      nodes.push(<React.Fragment key={`mat-${i}`}>{matrixNode}</React.Fragment>);
-      i += matrixMatch[0].length;
-      continue;
-    }
-
-    const remaining = str.substring(i);
-    const cmdMatch = remaining.match(/^\\([a-zA-Z]+)/);
-    if (cmdMatch) {
-      const cmd = cmdMatch[1];
-      const cmdLength = cmdMatch[0].length;
-      const group = findCurlyBraceContent(i + cmdLength - 1);
-      if (group) {
-        const innerNodes = parseLaTeXStringToReact(group.content);
-        if (cmd === "mathbf") {
-          nodes.push(
-            <span key={`font-${i}`} className="font-sans font-bold text-[#00f3ff] tracking-wide leading-relaxed inline-block mx-0.5 select-text">
-              {innerNodes}
-            </span>
-          );
-        } else if (cmd === "mathit") {
-          nodes.push(
-            <span key={`font-${i}`} className="font-serif italic font-medium text-slate-100 leading-relaxed inline-block mx-0.5 select-text">
-              {innerNodes}
-            </span>
-          );
-        } else if (cmd === "mathtt") {
-          nodes.push(
-            <span key={`font-${i}`} className="font-mono text-slate-200 font-medium leading-relaxed inline-block mx-0.5 select-text">
-              {innerNodes}
-            </span>
-          );
-        } else {
-          // mathrm, text, mathsf, mathbb
-          nodes.push(
-            <span key={`font-${i}`} className="font-sans font-medium text-slate-100 leading-relaxed inline-block mx-0.5 select-text">
-              {innerNodes}
-            </span>
-          );
-        }
-        i = group.nextIdx;
-        continue;
-      }
-    }
-
-    // LaTeX decoration commands (\vec{A}, \hat{A}, \bar{A})
-    const decorMatch = str.substring(i).match(/^\\(vec|hat|bar)\{/);
-    if (decorMatch) {
-      const cmd = decorMatch[1];
-      const cmdLength = decorMatch[0].length;
-      const group = findCurlyBraceContent(i + cmdLength - 1);
-      if (group) {
-        const innerNodes = parseLaTeXStringToReact(group.content);
-        const symbol = cmd === "vec" ? "⃗" : cmd === "hat" ? "̂" : "̄";
-        nodes.push(
-          <span key={`decor-${i}`} className="inline-flex flex-col items-center relative leading-none mx-0.5">
-            <span className="text-[11px] font-serif italic select-text text-slate-100">
-              {innerNodes}
-              <span className="absolute -top-[1.2px] left-0 right-0 text-center text-[7px] font-bold text-cyan-300 leading-none select-none pointer-events-none">
-                {symbol}
-              </span>
-            </span>
-          </span>
-        );
-        i = group.nextIdx;
-        continue;
-      }
-    }
-
-    // 2. Fraction rendering (\frac{A}{B})
-    if (str.substring(i).startsWith("\\frac")) {
-      const numStart = str.indexOf("{", i + 5);
-      if (numStart !== -1) {
-        const numResult = findCurlyBraceContent(numStart);
-        if (numResult) {
-          const denStart = str.indexOf("{", numResult.nextIdx);
-          if (denStart !== -1) {
-            const denResult = findCurlyBraceContent(denStart);
-            if (denResult) {
-              const numNodes = parseLaTeXStringToReact(numResult.content);
-              const denNodes = parseLaTeXStringToReact(denResult.content);
-              
-              nodes.push(
-                <div key={`frac-${i}`} className="inline-flex flex-col align-middle text-center mx-1 font-serif text-[10.5px] leading-none mb-[-3px]">
-                  <span className="border-b border-[#00f3ff]/45 px-1 pb-0.5 leading-none select-text text-slate-100">
-                    {numNodes}
-                  </span>
-                  <span className="leading-none pt-0.5 select-text text-sky-400">
-                    {denNodes}
-                  </span>
-                </div>
-              );
-              
-              i = denResult.nextIdx;
-              continue;
-            }
-          }
-        }
-      }
-    }
-
-    // 3. Square root (\sqrt{A} or \sqrt[n]{A})
-    if (str.substring(i).startsWith("\\sqrt")) {
-      let rest = str.substring(i + 5);
-      let optRoot: string | null = null;
-      let afterRootIdx = i + 5;
-      
-      if (rest.startsWith("[")) {
-        const closingBracket = str.indexOf("]", i + 5);
-        if (closingBracket !== -1) {
-          optRoot = str.substring(i + 6, closingBracket);
-          afterRootIdx = closingBracket + 1;
-        }
-      }
-      
-      const radStart = str.indexOf("{", afterRootIdx);
-      if (radStart !== -1) {
-        const radGroup = findCurlyBraceContent(radStart);
-        if (radGroup) {
-          const radNodes = parseLaTeXStringToReact(radGroup.content);
-          const rootNodes = optRoot ? parseLaTeXStringToReact(optRoot) : null;
-          
-          nodes.push(
-            <span key={`sqrt-${i}`} className="inline-flex items-center align-middle font-serif text-slate-100">
-              {rootNodes && (
-                <sup className="text-[7px] leading-none mr-[-2px] font-bold text-sky-400 select-none">
-                  {rootNodes}
-                </sup>
-              )}
-              <span className="text-xs font-light select-none text-[#00f3ff] leading-none mt-[-1px]">√</span>
-              <span className="border-t border-[#00f3ff]/40 px-0.5 leading-none pt-0.5 select-text text-[10.5px]">
-                {radNodes}
-              </span>
-            </span>
-          );
-          
-          i = radGroup.nextIdx;
-          continue;
-        }
-      }
-    }
-
-    // 4. Integrals and Summations with sub/super limit stacks directly right-side
-    const operatorMatch = str.substring(i).match(/^\\(sum|int|prod|lim)/);
-    if (operatorMatch) {
-      const opName = operatorMatch[1];
-      const opLength = operatorMatch[0].length;
-      let nextIdx = i + opLength;
-      
-      let subContent: string | null = null;
-      let superContent: string | null = null;
-      
-      let limitsParsed = true;
-      while (limitsParsed) {
-        limitsParsed = false;
-        if (str.substring(nextIdx).startsWith("_")) {
-          const charAfter = str[nextIdx + 1];
-          if (charAfter === "{") {
-            const group = findCurlyBraceContent(nextIdx + 1);
-            if (group) {
-              subContent = group.content;
-              nextIdx = group.nextIdx;
-              limitsParsed = true;
-            }
-          } else if (charAfter) {
-            subContent = charAfter;
-            nextIdx += 2;
-            limitsParsed = true;
-          }
-        } else if (str.substring(nextIdx).startsWith("^")) {
-          const charAfter = str[nextIdx + 1];
-          if (charAfter === "{") {
-            const group = findCurlyBraceContent(nextIdx + 1);
-            if (group) {
-              superContent = group.content;
-              nextIdx = group.nextIdx;
-              limitsParsed = true;
-            }
-          } else if (charAfter) {
-            superContent = charAfter;
-            nextIdx += 2;
-            limitsParsed = true;
-          }
-        }
-      }
-      
-      const opSymbol = opName === "int" ? "∫" : opName === "sum" ? "∑" : opName === "prod" ? "∏" : "lim";
-      const opNodes = (
-        <span className="select-none font-serif text-cyan-400 font-extrabold mr-1 leading-none text-xs sm:text-sm">
-          {opSymbol}
-        </span>
-      );
-      
-      const subNodes = subContent ? parseLaTeXStringToReact(subContent) : null;
-      const superNodes = superContent ? parseLaTeXStringToReact(superContent) : null;
-      
-      nodes.push(
-        <div key={`op-${i}`} className="inline-flex items-center align-middle mx-0.5 font-serif leading-none">
-          {opNodes}
-          {(subNodes || superNodes) && (
-            <div className="inline-flex flex-col justify-center text-[7.5px] leading-tight select-none align-middle ml-0.5">
-              <span className="text-sky-400 font-bold mb-[0.5px] select-text">{superNodes || ""}</span>
-              <span className="text-cyan-400/90 font-bold mt-[0.5px] select-text">{subNodes || ""}</span>
-            </div>
-          )}
-        </div>
-      );
-      
-      i = nextIdx;
-      continue;
-    }
-
-    // 5. Greek words and symbols replacement
-    let foundSymbol = false;
-    for (const key of Object.keys(GREEK_MATH_SYMBOLS)) {
-      if (str.substring(i).startsWith(key)) {
-        // Word boundary check: if key ends with a letter, the next character in str must not be an alphabetical letter
-        const nextCharIdx = i + key.length;
-        const endsWithLetter = /[a-zA-Z]$/.test(key);
-        const nextCharIsLetter = nextCharIdx < str.length && /[a-zA-Z]/.test(str[nextCharIdx]);
-        if (endsWithLetter && nextCharIsLetter) {
-          continue;
-        }
-
-        if (GREEK_MATH_SYMBOLS[key] !== "") {
-          nodes.push(
-            <span key={`sym-${i}`} className="font-serif font-semibold text-[#00f3ff] mx-0.5 select-text">
-              {GREEK_MATH_SYMBOLS[key]}
-            </span>
-          );
-        }
-        i += key.length;
-        foundSymbol = true;
-        break;
-      }
-    }
-    if (foundSymbol) continue;
-
-    // 6. Subscript & Superscript mapping for general characters
-    if (str[i] === "_" || str[i] === "^") {
-      const isSub = str[i] === "_";
-      let content = "";
-      let nextIdx = i + 1;
-      
-      if (str[nextIdx] === "{") {
-        const group = findCurlyBraceContent(nextIdx);
-        if (group) {
-          content = group.content;
-          nextIdx = group.nextIdx;
-        }
-      } else if (str[nextIdx]) {
-        content = str[nextIdx];
-        nextIdx += 1;
-      }
-      
-      const childNodes = parseLaTeXStringToReact(content);
-      
-      if (isSub) {
-        nodes.push(
-          <sub key={`sub-${i}`} className="text-[7.5px] font-bold text-cyan-400 select-text leading-none align-sub ml-[0.5px]">
-            {childNodes}
-          </sub>
-        );
-      } else {
-        nodes.push(
-          <sup key={`sup-${i}`} className="text-[7.5px] font-bold text-sky-400 select-text leading-none align-super ml-[0.5px]">
-            {childNodes}
-          </sup>
-        );
-      }
-      
-      i = nextIdx;
-      continue;
-    }
-
-    // 7. Standard characters splitting
-    const char = str[i];
-    if (/[a-zA-Z]/.test(char)) {
-      nodes.push(
-        <span key={`char-${i}`} className="font-serif italic font-medium text-slate-100 select-text text-[11px] mx-[0.5px] tracking-wide">
-          {char}
-        </span>
-      );
-    } else if (char === " ") {
-      nodes.push(<span key={`space-${i}`}>&nbsp;</span>);
-    } else {
-      nodes.push(
-        <span key={`punc-${i}`} className="font-mono text-slate-300 font-medium text-[10.5px] select-text">
-          {char}
-        </span>
-      );
-    }
-    
-    i++;
-  }
-  
-  return nodes;
-}
-
-function renderMathAndRichStyles(text: string, undefined?: boolean): React.ReactNode {
-  return renderMathAndRichStylesKaTeX(text, undefined);
-}
-
-function formatTextWithBasicInlineStyles(text: string, undefined?: boolean) {
-  if (!text) return "";
-  
-  // Parse bold (**text**)
-  const boldParts = text.split("**");
-  return boldParts.map((boldPart, bIdx) => {
-    const isBold = bIdx % 2 === 1;
-    
-    // Parse inline code (`code`)
-    const codeParts = boldPart.split("`");
-    const formattedCodeParts = codeParts.map((codePart, cIdx) => {
-      const isCode = cIdx % 2 === 1;
-      
-      if (isCode) {
-        return (
-          <code key={`${bIdx}-${cIdx}`} className={`px-1.5 py-0.5 mx-0.5 border rounded font-mono text-[10.5px] font-semibold break-all ${undefined ? "bg-white/10 text-[#00f3ff] border-white/25" : "bg-[#00f3ff]/15 text-[#00f3ff] border border-[#00f3ff]/25"}`}>
-            {codePart}
-          </code>
-        );
-      }
-      
-      // Parse italic (*text*)
-      const italicParts = codePart.split("*");
-      const hasItalicPair = italicParts.length > 2 && italicParts.length % 2 === 1;
-      
-      const italicElements = italicParts.map((italicPart, iIdx) => {
-        const isItalic = hasItalicPair && (iIdx % 2 === 1);
-        if (isItalic) {
-          return <em key={`${bIdx}-${cIdx}-${iIdx}`} className={`italic font-semibold ${undefined ? "text-white" : "text-[#e0f2fe]"}`}>{parseTextWithLinks(italicPart)}</em>;
-        }
-        return <React.Fragment key={`${bIdx}-${cIdx}-${iIdx}`}>{parseTextWithLinks(italicPart)}</React.Fragment>;
-      });
-      
-      return <React.Fragment key={`${bIdx}-${cIdx}`}>{italicElements}</React.Fragment>;
-    });
-    
-    if (isBold) {
-      return (
-        <strong key={bIdx} className={`font-extrabold ${undefined ? "text-white font-black" : "text-[#00f3ff]"}`}>
-          {formattedCodeParts}
-        </strong>
-      );
-    }
-    return <React.Fragment key={bIdx}>{formattedCodeParts}</React.Fragment>;
-  });
-}
-
-function formatTextWithInlineStyles(text: string, undefined?: boolean) {
-  return renderMathAndRichStyles(text, undefined);
-}
-
-// PDF CORE ANCHOR
-function InlineCodeText({ text, undefined }: { text: string; undefined?: boolean; key?: React.Key }) {
-  const lines = text.split("\n");
-  
-  return (
-    <div className="space-y-1.5 select-text">
-      {lines.map((line, idx) => {
-        const trimmed = line.trim();
-        
-        // 1. Checkbox List Item (Task)
-        // Matches things like: "* [ ] text", "- [ ] text", "* [x] text", "- [x] text"
-        const checkboxMatch = line.match(/^(\s*)([*+-])\s+\[([ xX])\]\s+(.*)$/);
-        if (checkboxMatch) {
-          const indent = checkboxMatch[1];
-          const isChecked = checkboxMatch[3].toLowerCase() === "x";
-          const itemText = checkboxMatch[4];
-          return (
-            <div key={idx} className="flex items-start gap-2.5 my-1.5 select-text" style={{ paddingLeft: `${indent.length * 8}px` }}>
-              <div className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-all ${
-                isChecked 
-                  ? undefined
-                    ? "bg-[#00f3ff]/10 border-[#00f3ff] text-[#00f3ff]"
-                    : "bg-[#00f3ff]/20 border-[#00f3ff] text-[#00f3ff]" 
-                  : undefined
-                    ? "bg-white/10 border-white/30 text-transparent"
-                    : "bg-slate-950/40 border-slate-700 text-transparent"
-              }`}>
-                {isChecked ? <Check size={11} className="stroke-[3]" /> : null}
-              </div>
-              <span className={`${undefined ? "text-white" : "text-[#cffafe]"} text-xs font-medium font-sans leading-relaxed ${isChecked ? "line-through opacity-50" : ""}`}>
-                {formatTextWithInlineStyles(itemText, undefined)}
-              </span>
-            </div>
-          );
-        }
-        
-        // 2. Unordered Bullet List Item
-        // Starting with "* " or "- " or "+ "
-        const bulletMatch = line.match(/^(\s*)([*+-])\s+(.*)$/);
-        if (bulletMatch) {
-          const indent = bulletMatch[1];
-          const itemText = bulletMatch[3];
-          return (
-            <div key={idx} className="flex items-start gap-2 my-1" style={{ paddingLeft: `${indent.length * 8}px` }}>
-              <span className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${undefined ? "bg-[#00f3ff]" : "bg-[#00f3ff]"}`} />
-              <span className={`${undefined ? "text-white" : "text-[#cffafe]"} text-xs font-sans leading-relaxed`}>
-                {formatTextWithInlineStyles(itemText, undefined)}
-              </span>
-            </div>
-          );
-        }
-        
-        // 3. Ordered Numeric List Item
-        // Starting with "1. ", "2. ", etc.
-        const orderMatch = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
-        if (orderMatch) {
-          const indent = orderMatch[1];
-          const num = orderMatch[2];
-          const itemText = orderMatch[3];
-          return (
-            <div key={idx} className="flex items-start gap-2 my-1" style={{ paddingLeft: `${indent.length * 8}px` }}>
-              <span className={`font-bold text-[11px] font-mono shrink-0 select-none ${undefined ? "text-[#00f3ff]" : "text-[#00f3ff]"}`}>{num}.</span>
-              <span className={`${undefined ? "text-white" : "text-[#cffafe]"} text-xs font-sans leading-relaxed`}>
-                {formatTextWithInlineStyles(itemText, undefined)}
-              </span>
-            </div>
-          );
-        }
-        
-        // 4. Headers (e.g. # title, ## title)
-        const headerMatch = line.match(/^(\s*)(#{1,4})\s+(.*)$/);
-        if (headerMatch) {
-          const hLevel = headerMatch[2].length;
-          const hText = headerMatch[3];
-          const style = hLevel === 1 
-            ? `text-sm font-black tracking-wide mt-3 mb-1 font-sans uppercase ${undefined ? "text-white border-b border-[#00f3ff]/20 pb-0.5" : "text-[#00f3ff] filter"}`
-            : hLevel === 2
-            ? `text-xs font-extrabold tracking-wide mt-2.5 mb-1 font-sans uppercase ${undefined ? "text-white" : "text-[#00f3ff]"}`
-            : `text-[11px] font-bold tracking-wide mt-2 mb-1 font-mono uppercase border-b pb-0.5 ${undefined ? "text-white border-white/10" : "text-slate-100 border-[#00f3ff]/10"}`;
-            
-          return (
-            <div key={idx} className={style}>
-              {formatTextWithInlineStyles(hText, undefined)}
-            </div>
-          );
-        }
-
-        if (trimmed === "") {
-          return <div key={idx} className="h-2" />;
-        }
-        
-        // 5. Default Paragraph line
-        return (
-          <div key={idx} className={`${undefined ? "text-white" : "text-[#cffafe]"} text-xs font-sans leading-relaxed my-0.5`}>
-            {formatTextWithInlineStyles(line, undefined)}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const downloadMessageAsPDFBasicFallback = (text: string) => {
-  try {
-    const doc = new jsPDF({
-      orientation: "portrait",
-      unit: "mm",
-      format: "a4"
-    });
-
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const pageHeight = doc.internal.pageSize.getHeight();
-    const margin = 20;
-    const contentWidth = pageWidth - (margin * 2);
-    let currentY = 25;
-
-    const drawHeader = () => {
-      doc.setDrawColor(0, 243, 255);
-      doc.setLineWidth(0.4);
-      doc.line(margin, 15, pageWidth - margin, 15);
-      doc.setFont("Helvetica", "oblique");
-      doc.setFontSize(8);
-      doc.setTextColor(100, 110, 125);
-      doc.text("AUTO-GENERATED THEORY REPORT BY JARVIS OS MATRICES", margin, 12);
-    };
-
-    const checkAddPage = (neededHeight: number) => {
-      if (currentY + neededHeight > pageHeight - margin) {
-        doc.addPage();
-        currentY = 25;
-        drawHeader();
-      }
-    };
-
-    drawHeader();
-
-    doc.setFillColor(3, 9, 30);
-    doc.rect(margin, currentY, contentWidth, 22, "F");
-    doc.setDrawColor(0, 243, 255);
-    doc.setLineWidth(0.5);
-    doc.rect(margin, currentY, contentWidth, 22, "D");
-    
-    doc.setFont("Helvetica", "bold");
-    doc.setFontSize(13);
-    doc.setTextColor(0, 243, 255);
-    doc.text("JARVIS INTELLECT THEORY ARCHIVE", margin + 5, currentY + 12);
-    doc.setFontSize(8);
-    doc.setTextColor(140, 150, 165);
-    doc.text(`OPERATOR: MOHIT  |  DATE GENERATED: ${new Date().toLocaleString()}`, margin + 5, currentY + 18);
-    currentY += 32;
-
-    const cleanedText = extractGeneratePdfToken(text).cleanedText;
-    const paragraphs = cleanedText.split("\n");
-    
-    doc.setFont("Helvetica", "normal");
-    doc.setFontSize(10);
-    doc.setTextColor(15, 23, 42);
-
-    paragraphs.forEach((para) => {
-      const trimmed = para.trim();
-      if (!trimmed) {
-        currentY += 5;
-        return;
-      }
-
-      if (trimmed.startsWith("###")) {
-        const hText = trimmed.replace("###", "").trim();
-        checkAddPage(12);
-        doc.setFont("Helvetica", "bold");
-        doc.setFontSize(11);
-        doc.setTextColor(3, 9, 30);
-        doc.text(hText, margin, currentY);
-        currentY += 8;
-        doc.setFont("Helvetica", "normal");
-        doc.setFontSize(10);
-        doc.setTextColor(15, 23, 42);
-      } else if (trimmed.startsWith("##")) {
-        const hText = trimmed.replace("##", "").trim();
-        checkAddPage(14);
-        doc.setFont("Helvetica", "bold");
-        doc.setFontSize(12.5);
-        doc.setTextColor(3, 9, 30);
-        doc.text(hText, margin, currentY);
-        currentY += 9;
-        doc.setFont("Helvetica", "normal");
-        doc.setFontSize(10);
-        doc.setTextColor(15, 23, 42);
-      } else if (trimmed.startsWith("#")) {
-        const hText = trimmed.replace("#", "").trim();
-        checkAddPage(16);
-        doc.setFont("Helvetica", "bold");
-        doc.setFontSize(14.5);
-        doc.setTextColor(3, 9, 30);
-        doc.text(hText, margin, currentY);
-        currentY += 11;
-        doc.setFont("Helvetica", "normal");
-        doc.setFontSize(10);
-        doc.setTextColor(15, 23, 42);
-      } else {
-        const lines = doc.splitTextToSize(trimmed, contentWidth);
-        const height = lines.length * 5.2;
-        checkAddPage(height + 4);
-        doc.text(lines, margin, currentY);
-        currentY += height + 3.5;
-      }
-    });
-
-    const pageCount = doc.getNumberOfPages();
-    for (let i = 1; i <= pageCount; i++) {
-      doc.setPage(i);
-      doc.setFont("Helvetica", "italic");
-      doc.setFontSize(8);
-      doc.setTextColor(140, 150, 165);
-      doc.text(`Page ${i} of ${pageCount}`, pageWidth - margin - 20, pageHeight - 10);
-    }
-
-    doc.save(`JARVIS_Theory_Doc_${Date.now()}.pdf`);
-  } catch (err) {
-    console.error("PDF download crashed:", err);
-    showToast("Error compiling PDF document content.");
-  }
-};
-
-export function parseMarkdownToPdfData(text: string): PDFData {
-  const cleanedText = extractGeneratePdfToken(text).cleanedText;
-  const lines = cleanedText.split("\n");
-  const sections: PDFSection[] = [];
-  let currentSection: PDFSection | null = null;
-  let title = "JARVIS OS Generated Notes";
-  let subject = "General Study";
-
-  // Try to find a heading to use as title
-  const firstHeadingLine = lines.find(l => l.trim().startsWith("#"));
-  if (firstHeadingLine) {
-    const rawTitle = firstHeadingLine.replace(/^#+\s*/, "").trim();
-    if (rawTitle) {
-      title = rawTitle;
-    }
-  }
-
-  let inTable = false;
-  let tableHeaders: string[] = [];
-  let tableRows: string[][] = [];
-
-  const finalizeTable = () => {
-    if (inTable && tableHeaders.length > 0 && tableRows.length > 0) {
-      if (!currentSection) {
-        currentSection = { heading: "General Content", content: "", bulletPoints: [] };
-      }
-      currentSection.table = {
-        headers: tableHeaders,
-        rows: tableRows
-      };
-    }
-    inTable = false;
-    tableHeaders = [];
-    tableRows = [];
-  };
-
-  lines.forEach(line => {
-    const trimmed = line.trim();
-    
-    // Check if it is a table line
-    if (trimmed.startsWith("|") && trimmed.includes("|")) {
-      const parts = trimmed.split("|").map(p => p.trim()).filter((p, idx, arr) => idx > 0 && idx < arr.length - 1);
-      
-      // Check if it is a separator line (e.g. |---|---|)
-      const isSeparator = parts.length > 0 && parts.every(p => /^-+$/.test(p));
-      
-      if (isSeparator) {
-        inTable = true;
-      } else {
-        if (!inTable && tableHeaders.length === 0) {
-          tableHeaders = parts;
-          inTable = true;
-        } else {
-          tableRows.push(parts);
-        }
-      }
-      return;
-    } else {
-      if (inTable) {
-        finalizeTable();
-      }
-    }
-
-    if (!trimmed) return;
-
-    if (trimmed.startsWith("###") || trimmed.startsWith("##") || trimmed.startsWith("#")) {
-      const heading = trimmed.replace(/^#+\s*/, "").trim();
-      if (currentSection) {
-        sections.push(currentSection);
-      }
-      currentSection = {
-        heading: heading,
-        content: "",
-        bulletPoints: []
-      };
-    } else if (trimmed.startsWith("-") || trimmed.startsWith("*")) {
-      const bullet = trimmed.replace(/^[-*]\s*/, "").trim();
-      if (!currentSection) {
-        currentSection = {
-          heading: "Introduction",
-          content: "",
-          bulletPoints: []
-        };
-      }
-      currentSection.bulletPoints!.push(bullet);
-    } else {
-      if (!currentSection) {
-        currentSection = {
-          heading: "Introduction",
-          content: "",
-          bulletPoints: []
-        };
-      }
-      if (currentSection.content) {
-        currentSection.content += "\n" + trimmed;
-      } else {
-        currentSection.content = trimmed;
-      }
-    }
-  });
-
-  if (inTable) {
-    finalizeTable();
-  }
-
-  if (currentSection) {
-    sections.push(currentSection);
-  }
-
-  return {
-    title,
-    subject,
-    author: "JARVIS OS",
-    description: "Auto-compiled theory report",
-    themeColor: "#1f2937",
-    secondaryColor: "#00f3ff",
-    tableStyle: "striped",
-    headerStyle: "banner",
-    sections
-  };
-}
-
-
-interface TableData {
-  headers: string[];
-  alignments: ("left" | "center" | "right")[];
-  rows: string[][];
-}
-
-type ParsedBlock = 
-  | { type: "text"; content: string }
-  | { type: "table"; data: TableData };
-
-function parseTextAndTables(text: string): ParsedBlock[] {
-  const lines = text.split("\n");
-  const blocks: ParsedBlock[] = [];
-  let currentTableLines: string[] = [];
-  let isInsideTable = false;
-  let currentTextLines: string[] = [];
-
-  const flushText = () => {
-    if (currentTextLines.length > 0) {
-      blocks.push({ type: "text", content: currentTextLines.join("\n") });
-      currentTextLines = [];
-    }
-  };
-
-  const flushTable = () => {
-    if (currentTableLines.length >= 2) {
-      const parsed = parseMarkdownTableLines(currentTableLines);
-      if (parsed) {
-        blocks.push({ type: "table", data: parsed });
-      } else {
-        // Fallback: put back as regular text lines
-        currentTextLines.push(...currentTableLines);
-      }
-    } else if (currentTableLines.length > 0) {
-      currentTextLines.push(...currentTableLines);
-    }
-    currentTableLines = [];
-    isInsideTable = false;
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    
-    // A table line must contain '|'
-    const hasPipe = line.includes("|");
-    
-    if (hasPipe) {
-      if (!isInsideTable) {
-        // Check if there is a delimiter line upcoming
-        const nextLine = lines[i + 1];
-        const looksLikeDelimiter = nextLine && nextLine.includes("|") && /^[|:\s-]*$/.test(nextLine.trim());
-        
-        if (looksLikeDelimiter) {
-          flushText();
-          isInsideTable = true;
-          currentTableLines.push(line);
-        } else {
-          currentTextLines.push(line);
-        }
-      } else {
-        currentTableLines.push(line);
-      }
-    } else {
-      if (isInsideTable) {
-        flushTable();
-      }
-      currentTextLines.push(line);
-    }
-  }
-
-  if (isInsideTable) {
-    flushTable();
-  }
-  flushText();
-
-  return blocks;
-}
-
-function parseMarkdownTableLines(lines: string[]): TableData | null {
-  if (lines.length < 2) return null;
-
-  const splitRow = (rowStr: string): string[] => {
-    let t = rowStr.trim();
-    if (t.startsWith("|")) t = t.slice(1);
-    if (t.endsWith("|")) t = t.slice(0, -1);
-    return t.split("|").map(s => s.trim());
-  };
-
-  const headerLine = lines[0];
-  const delimLine = lines[1];
-  
-  const delimCells = splitRow(delimLine);
-  const isDelim = delimCells.length > 0 && delimCells.every(c => /^\s*:?-+:?\s*$/.test(c));
-  if (!isDelim) return null;
-
-  const headers = splitRow(headerLine);
-  if (headers.length === 0 || headers.every(h => h === "")) return null;
-
-  const alignments = delimCells.map(cell => {
-    const trimmed = cell.trim();
-    const start = trimmed.startsWith(":");
-    const end = trimmed.endsWith(":");
-    if (start && end) return "center";
-    if (end) return "right";
-    return "left";
-  });
-
-  const rows: string[][] = [];
-  for (let idx = 2; idx < lines.length; idx++) {
-    const cells = splitRow(lines[idx]);
-    if (cells.length === 1 && cells[0] === "" && idx === lines.length - 1) {
-      continue; // Skip empty trailing line
-    }
-    // Pad cells if row has fewer cells than columns
-    while (cells.length < headers.length) {
-      cells.push("");
-    }
-    rows.push(cells.slice(0, headers.length));
-  }
-
-  return { headers, alignments, rows };
-}
-
-function InteractiveSortableTable({ data }: { data: TableData; key?: any }) {
-  const [sortConfig, setSortConfig] = useState<{ key: number; direction: "asc" | "desc" } | null>(null);
-  const [filterText, setFilterText] = useState("");
-  
-  // Local state for editable cells and manual row edits
-  const [tableHeaders, setTableHeaders] = useState<string[]>(() => [...data.headers]);
-  const [tableRows, setTableRows] = useState<string[][]>(() => data.rows.map(row => [...row]));
-  const [editingCell, setEditingCell] = useState<{ rIdx: number; cIdx: number } | null>(null);
-  const [editValue, setEditValue] = useState("");
-  
-  // Interactive charting states
-  const [showChart, setShowChart] = useState(false);
-  const [chartType, setChartType] = useState<"bar" | "line" | "area">("bar");
-  
-  // Keep local state in sync if parent data changes
-  useEffect(() => {
-    setTableHeaders([...data.headers]);
-    setTableRows(data.rows.map(row => [...row]));
-  }, [data]);
-
-  const handleSort = (colIndex: number) => {
-    let direction: "asc" | "desc" = "asc";
-    if (sortConfig && sortConfig.key === colIndex && sortConfig.direction === "asc") {
-      direction = "desc";
-    }
-    setSortConfig({ key: colIndex, direction });
-  };
-
-  const handleCellEditStart = (rIdx: number, cIdx: number, currentVal: string) => {
-    setEditingCell({ rIdx, cIdx });
-    setEditValue(currentVal);
-  };
-
-  const handleCellEditSave = () => {
-    if (editingCell) {
-      const { rIdx, cIdx } = editingCell;
-      setTableRows(prev => {
-        const updated = prev.map((row, idx) => {
-          if (idx === rIdx) {
-            const nextRow = [...row];
-            nextRow[cIdx] = editValue;
-            return nextRow;
-          }
-          return row;
-        });
-        return updated;
-      });
-      setEditingCell(null);
-    }
-  };
-
-  const handleAddNewRow = () => {
-    const emptyRow = tableHeaders.map(() => "New entry");
-    setTableRows(prev => [...prev, emptyRow]);
-  };
-
-  const handleDeleteRow = (rIdx: number) => {
-    setTableRows(prev => prev.filter((_, idx) => idx !== rIdx));
-  };
-
-  const handleExportCSV = () => {
-    let content = tableHeaders.join(",") + "\n";
-    tableRows.forEach(row => {
-      content += row.map(cell => `"${cell.replace(/"/g, '""')}"`).join(",") + "\n";
-    });
-    const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", "jarvis_concept_dataset.csv");
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const filteredRows = useMemo(() => {
-    if (!filterText.trim()) return tableRows;
-    const lower = filterText.toLowerCase();
-    return tableRows.filter(row =>
-      row.some(cell => cell.toLowerCase().includes(lower))
-    );
-  }, [tableRows, filterText]);
-
-  const sortedRows = useMemo(() => {
-    if (!sortConfig) return filteredRows;
-    const { key, direction } = sortConfig;
-    const compare = [...filteredRows].sort((a, b) => {
-      const valA = a[key] || "";
-      const valB = b[key] || "";
-      
-      const numA = parseFloat(valA.replace(/[^0-9.-]/g, ""));
-      const numB = parseFloat(valB.replace(/[^0-9.-]/g, ""));
-      if (!isNaN(numA) && !isNaN(numB)) {
-        return numA - numB;
-      }
-      return valA.localeCompare(valB, undefined, { numeric: true, sensitivity: "base" });
-    });
-    return direction === "asc" ? compare : compare.reverse();
-  }, [filteredRows, sortConfig]);
-
-  // Charting parameters
-  const numericColumns = useMemo(() => {
-    const indexes: number[] = [];
-    tableHeaders.forEach((_, colIdx) => {
-      let numericCount = 0;
-      let nonNanoCount = 0;
-      tableRows.forEach(row => {
-        const val = row[colIdx] || "";
-        if (val.trim() === "") return;
-        const num = parseFloat(val.replace(/[^0-9.-]/g, ""));
-        if (!isNaN(num)) {
-          numericCount++;
-        }
-        nonNanoCount++;
-      });
-      if (nonNanoCount > 0 && (numericCount / nonNanoCount) >= 0.5) {
-        indexes.push(colIdx);
-      }
-    });
-    return indexes;
-  }, [tableHeaders, tableRows]);
-
-  const [yColIdx, setYColIdx] = useState<number>(0);
-  const [xColIdx, setXColIdx] = useState<number>(0);
-  
-  useEffect(() => {
-    if (numericColumns.length > 0 && !numericColumns.includes(yColIdx)) {
-      setYColIdx(numericColumns[0]);
-    }
-  }, [numericColumns, yColIdx]);
-
-  // Construct chart dataset
-  const chartData = useMemo(() => {
-    if (numericColumns.length === 0) return [];
-    
-    return tableRows.map((row, rIdx) => {
-      const xLabel = row[xColIdx] || `${rIdx + 1}`;
-      const rawY = row[yColIdx] || "0";
-      const yValue = parseFloat(rawY.replace(/[^0-9.-]/g, "")) || 0;
-      return { xLabel, yValue };
-    });
-  }, [tableRows, xColIdx, yColIdx, numericColumns]);
-
-  // SVG Coordinates translation
-  const svgChart = useMemo(() => {
-    if (chartData.length === 0) return null;
-    
-    const svgW = 540;
-    const svgH = 180;
-    const padL = 50;
-    const padR = 20;
-    const padT = 20;
-    const padB = 30;
-    
-    const plotW = svgW - padL - padR;
-    const plotH = svgH - padT - padB;
-    
-    const yValues = chartData.map(d => d.yValue);
-    const maxY = Math.max(1, ...yValues) * 1.15;
-    const minY = Math.min(0, ...yValues) < 0 ? Math.min(...yValues) * 1.15 : 0;
-    const deltaY = maxY - minY;
-    
-    const getX = (idx: number) => {
-      if (chartData.length <= 1) return padL + plotW / 2;
-      return padL + (idx / (chartData.length - 1)) * plotW;
-    };
-    
-    const getY = (val: number) => {
-      const ratio = (val - minY) / deltaY;
-      return svgH - padB - ratio * plotH;
-    };
-    
-    const gridCount = 4;
-    const gridLines = [];
-    for (let i = 0; i <= gridCount; i++) {
-      const gridVal = minY + (i / gridCount) * deltaY;
-      const yPos = getY(gridVal);
-      gridLines.push(
-        <g key={`grid-${i}`} className="opacity-20 animate-in fade-in duration-300">
-          <line x1={padL} y1={yPos} x2={svgW - padR} y2={yPos} stroke="#00f3ff" strokeWidth="0.5" strokeDasharray="3,3" />
-          <text x={padL - 8} y={yPos + 3} textAnchor="end" className="fill-[#00f3ff]/70 font-mono text-[8px]">{gridVal.toFixed(1)}</text>
-        </g>
-      );
-    }
-    
-    let plotOutput = null;
-    if (chartType === "bar") {
-      const barW = Math.max(2, (plotW / chartData.length) * 0.6);
-      plotOutput = chartData.map((d, idx) => {
-        const xPos = getX(idx) - barW / 2;
-        const originY = getY(0);
-        const barY = getY(d.yValue);
-        const h = Math.abs(originY - barY);
-        const topY = d.yValue >= 0 ? barY : originY;
-        
-        return (
-          <g key={idx} className="group cursor-pointer">
-            <rect
-              x={xPos}
-              y={topY}
-              width={barW}
-              height={Math.max(1, h)}
-              fill="url(#cyber-grad-y)"
-              className="hover:opacity-90 transition-opacity"
-              rx={1.5}
-            />
-            <rect x={xPos} y={barY - 1} width={barW} height={2} fill="#00f3ff" />
-            <title>{`${d.xLabel}: ${d.yValue}`}</title>
-          </g>
-        );
-      });
-    } else if (chartType === "line") {
-      const points = chartData.map((d, idx) => `${getX(idx)},${getY(d.yValue)}`).join(" ");
-      plotOutput = (
-        <g>
-          <polyline points={points} fill="none" stroke="#00f3ff" strokeWidth="2" />
-          {chartData.map((d, idx) => (
-            <circle
-              key={idx}
-              cx={getX(idx)}
-              cy={getY(d.yValue)}
-              r={3.5}
-              fill="#03071c"
-              stroke="#00f3ff"
-              strokeWidth="1.5"
-              className="cursor-pointer hover:r-4 transition-all"
-            >
-              <title>{`${d.xLabel}: ${d.yValue}`}</title>
-            </circle>
-          ))}
-        </g>
-      );
-    } else if (chartType === "area") {
-      const points = chartData.map((d, idx) => `${getX(idx)},${getY(d.yValue)}`);
-      const areaPoints = `${getX(0)},${getY(0)} ` + points.join(" ") + ` ${getX(chartData.length - 1)},${getY(0)}`;
-      plotOutput = (
-        <g>
-          <polygon points={areaPoints} fill="url(#cyber-area-grad)" className="opacity-35" />
-          <polyline points={points.join(" ")} fill="none" stroke="#00f3ff" strokeWidth="1.5" />
-          {chartData.map((d, idx) => (
-            <circle
-              key={idx}
-              cx={getX(idx)}
-              cy={getY(d.yValue)}
-              r={2.5}
-              fill="#00f3ff"
-            >
-              <title>{`${d.xLabel}: ${d.yValue}`}</title>
-            </circle>
-          ))}
-        </g>
-      );
-    }
-
-    return (
-      <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-44 select-none">
-        <defs>
-          <linearGradient id="cyber-grad-y" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#00f3ff" />
-            <stop offset="100%" stopColor="#09183d" />
-          </linearGradient>
-          <linearGradient id="cyber-area-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#00f3ff" stopOpacity="0.4" />
-            <stop offset="100%" stopColor="#00f3ff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {gridLines}
-        {plotOutput}
-        <g className="opacity-45">
-          {chartData.map((d, idx) => {
-            if (chartData.length > 8 && idx % Math.ceil(chartData.length / 5) !== 0) return null;
-            return (
-              <text
-                key={idx}
-                x={getX(idx)}
-                y={svgH - 12}
-                textAnchor="middle"
-                className="fill-[#00f3ff] font-mono text-[7px]"
-              >
-                {d.xLabel.length > 11 ? `${d.xLabel.substring(0, 9)}..` : d.xLabel}
-              </text>
-            );
-          })}
-        </g>
-        <line x1={padL} y1={getY(0)} x2={svgW - padR} y2={getY(0)} stroke="#00f3ff" strokeWidth="0.8" className="opacity-40" />
-      </svg>
-    );
-  }, [chartData, chartType]);
-
-  return (
-    <div className="my-4 border border-[#00f3ff]/20 bg-[#04081c]/90 rounded-xl overflow-hidden backdrop-blur-md select-text max-w-full">
-      {/* Header and Controls */}
-      <div className="flex flex-wrap items-center gap-2 p-2.5 bg-[#091430]/70 border-b border-[#00f3ff]/10">
-        <span className="text-[9px] font-mono font-bold text-[#00f3ff] uppercase tracking-wider px-2 py-0.5 rounded bg-[#00f3ff]/10 border border-[#00f3ff]/25 select-none shrink-0">
-          Interactive Data Grid
-        </span>
-        
-        {/* Actions bar toolbar inside table */}
-        <div className="flex items-center gap-1.5 select-none shrink-0">
-          {numericColumns.length > 0 && (
-            <button
-              onClick={() => setShowChart(!showChart)}
-              className={`p-1 px-2 rounded font-mono text-[9px] font-bold border transition-all cursor-pointer ${
-                showChart
-                  ? "bg-[#00f3ff]/20 text-[#00f3ff] border-[#00f3ff]/50"
-                  : "bg-transparent text-slate-400 border-slate-700 hover:border-[#00f3ff]/30 hover:text-slate-200"
-              }`}
-            >
-              📊 CHART PLOTTER
-            </button>
-          )}
-          <button
-            onClick={handleExportCSV}
-            className="p-1 px-2 rounded font-mono text-[9px] font-bold border bg-transparent text-slate-400 border-slate-700 hover:border-slate-500 hover:text-white transition-all cursor-pointer flex items-center gap-1"
-            title="Download CSV"
-          >
-            <Download size={10} /> CSV
-          </button>
-          <button
-            onClick={handleAddNewRow}
-            className="p-1 px-2 rounded font-mono text-[9px] font-bold border bg-[#00f3ff]/5 text-slate-300 border-[#00f3ff]/20 hover:bg-[#00f3ff]/15 hover:text-white transition-all cursor-pointer flex items-center gap-1"
-            title="Append Row"
-          >
-            <Plus size={10} /> ROW
-          </button>
-        </div>
-
-        {/* Quick Search */}
-        <div className="relative flex-1 max-w-xs ml-auto min-w-[120px]">
-          <input
-            type="text"
-            placeholder="Quick search data..."
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            className="w-full bg-slate-950/80 border border-[#00f3ff]/20 rounded-lg py-1 px-2 pl-7 text-[10.5px] text-[#cffafe] font-mono outline-none focus:border-[#00f3ff] focus:transition-all placeholder-[#00f3ff]/35"
-          />
-          <Search className="absolute left-2.5 top-2.5 text-[#00f3ff]/50" size={11} />
-          {filterText && (
-            <button
-              onClick={() => setFilterText("")}
-              className="absolute right-2 top-1.5 text-slate-400 hover:text-white font-bold text-[9px] px-1"
-            >
-              ✕
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Embedded Chart View */}
-      {showChart && chartData.length > 0 && (
-        <div className="p-3 bg-[#020512] border-b border-[#00f3ff]/10 animate-in slide-in-from-left duration-300">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[9px] font-mono text-cyan-400 font-bold uppercase tracking-wider">Dynamic Visual Metrics</span>
-            <div className="flex items-center gap-2">
-              <span className="text-[8px] text-slate-500 font-mono">TYPE:</span>
-              <div className="flex rounded border border-[#00f3ff]/20 overflow-hidden font-mono text-[7.5px] font-black">
-                {["bar", "line", "area"].map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setChartType(t as any)}
-                    className={`px-1.5 py-0.5 border-r last:border-r-0 border-[#00f3ff]/20 uppercase cursor-pointer ${
-                      chartType === t ? "bg-[#00f3ff]/20 text-[#00f3ff]" : "bg-transparent text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-              
-              <span className="text-[8px] text-slate-500 font-mono ml-1">Y-AXIS:</span>
-              <select
-                value={yColIdx}
-                onChange={(e) => setYColIdx(parseInt(e.target.value))}
-                className="bg-slate-950 border border-[#00f3ff]/20 rounded text-[8px] font-mono text-cyan-300 outline-none p-0.5"
-              >
-                {numericColumns.map(idx => (
-                  <option key={idx} value={idx}>{tableHeaders[idx] || `Col ${idx + 1}`}</option>
-                ))}
-              </select>
-
-              <span className="text-[8px] text-slate-500 font-mono ml-1">X-AXIS:</span>
-              <select
-                value={xColIdx}
-                onChange={(e) => setXColIdx(parseInt(e.target.value))}
-                className="bg-slate-950 border border-[#00f3ff]/20 rounded text-[8px] font-mono text-cyan-300 outline-none p-0.5"
-              >
-                {tableHeaders.map((hdr, idx) => (
-                  <option key={idx} value={idx}>{hdr || `Col ${idx + 1}`}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          {svgChart}
-        </div>
-      )}
-
-      {/* Tabular Layout */}
-      <div className="overflow-x-auto scrollbar-thin">
-        <table className="w-full table-auto text-left text-xs font-mono">
-          <thead>
-            <tr className="bg-[#091430]/75 border-b border-[#00f3ff]/15 select-none">
-              {tableHeaders.map((header, idx) => {
-                const alignClass = 
-                  data.alignments[idx] === "center" ? "text-center" : 
-                  data.alignments[idx] === "right" ? "text-right" : "text-left";
-                
-                const isSortedCol = sortConfig?.key === idx;
-                
-                return (
-                  <th
-                    key={idx}
-                    className={`py-2 px-3 text-[10.5px] font-bold text-[#00f3ff] transition-colors uppercase whitespace-nowrap select-none ${alignClass}`}
-                  >
-                    <div className="flex items-center gap-1.5 justify-between">
-                      <span className="truncate flex-1 cursor-pointer hover:text-white" onClick={() => handleSort(idx)}>{header}</span>
-                      <span className="text-[#00f3ff]/50 shrink-0 cursor-pointer" onClick={() => handleSort(idx)}>
-                        {isSortedCol ? (
-                          sortConfig.direction === "asc" ? <ArrowUp size={11} className="stroke-[3]" /> : <ArrowDown size={11} className="stroke-[3]" />
-                        ) : (
-                          <ArrowUpDown size={10} className="opacity-40 hover:opacity-100" />
-                        )}
-                      </span>
-                    </div>
-                  </th>
-                );
-              })}
-              <th className="py-2 px-3 w-10 text-center text-[10.5px] font-bold text-slate-500 select-none">OPS</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/40">
-            {sortedRows.length === 0 ? (
-              <tr>
-                <td colSpan={tableHeaders.length + 1} className="text-center py-6 text-slate-500 font-mono text-[10.5px]">
-                  NO MATCHING DATA ENTRIES FOUND
-                </td>
-              </tr>
-            ) : (
-              sortedRows.map((row, rowIdx) => (
-                <tr
-                  key={rowIdx}
-                  className={`hover:bg-[#00f3ff]/5 transition-colors duration-150 group ${
-                    rowIdx % 2 === 0 ? "bg-transparent" : "bg-[#09122b]/30"
-                  }`}
-                >
-                  {row.map((cell, colIdx) => {
-                    const alignClass = 
-                      data.alignments[colIdx] === "center" ? "text-center" : 
-                      data.alignments[colIdx] === "right" ? "text-right" : "text-left";
-                    
-                    const isEditing = editingCell?.rIdx === rowIdx && editingCell?.cIdx === colIdx;
-                    
-                    return (
-                      <td
-                        key={colIdx}
-                        className={`py-2 px-3 text-[11px] text-slate-300 font-sans leading-normal cursor-pointer hover:bg-slate-900/50 relative group/cell ${alignClass}`}
-                        onClick={() => {
-                          if (!isEditing) handleCellEditStart(rowIdx, colIdx, cell);
-                        }}
-                      >
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editValue}
-                            onChange={(e) => setEditValue(e.target.value)}
-                            onBlur={handleCellEditSave}
-                            onKeyDown={(e) => { if (e.key === "Enter") handleCellEditSave();
-                              if (e.key === "Escape") setEditingCell(null);
-                            }}
-                            autoFocus
-                            className="bg-slate-950 border border-[#00f3ff] rounded p-0.5 w-full text-[11px] font-mono text-cyan-200 outline-none"
-                          />
-                        ) : (
-                          <>
-                            <span>{formatTextWithInlineStyles(cell)}</span>
-                            {/* Visual cell editor pencil overlay */}
-                            <span className="hidden group-cell-hover/cell:inline-block ml-1 opacity-25 text-[#00f3ff] text-[8px] uppercase select-none">edit</span>
-                          </>
-                        )}
-                      </td>
-                    );
-                  })}
-                  <td className="py-2 px-3 text-center align-middle relative">
-                    <button
-                      onClick={() => handleDeleteRow(rowIdx)}
-                      className="text-slate-500 hover:text-red-400 p-1 rounded hover:bg-red-500/10 transition-colors cursor-pointer select-none"
-                      title="Delete Entry Row"
-                    >
-                      <Trash2 size={11} className="mx-auto" />
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-      <div className="flex justify-between items-center px-3 py-1.5 bg-slate-900/10 border-t border-[#00f3ff]/5 text-[9px] text-slate-500 font-bold font-mono">
-        <span>showing {sortedRows.length} of {tableRows.length} rows</span>
-        {(sortConfig || filterText) && (
-          <button 
-            onClick={() => {
-              setSortConfig(null);
-              setFilterText("");
-            }} 
-            className="text-[#00f3ff]/60 hover:text-[#00f3ff] transition-colors cursor-pointer uppercase"
-          >
-            Clear sorting filters
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function YouTubeSearchEnhancedCardWrapper({ query }: { query: string }) {
-  const [isDismissed, setIsDismissed] = useState(false);
-  if (isDismissed) return null;
-  return <YouTubeSearchEnhancedCard query={query} onDismiss={() => setIsDismissed(true)} />;
-}
-
-function InteractiveBrowserCard({ url, title }: { url: string; title?: string }) {
-  const [isDismissed, setIsDismissed] = useState(false);
-  if (isDismissed) return null;
-  return <BrowserSearchEnhancedCard url={url} title={title} onDismiss={() => setIsDismissed(true)} />;
-}
-
-interface ExtractedSource {
-  id: string;
-  label: string;
-  url: string;
-  engine: string;
-}
-
-function parseMessageAndSources(rawText: string) {
-  const sources: ExtractedSource[] = [];
-  if (!rawText) return { mainText: "", sources };
-
-  const lines = rawText.split("\n");
-  const filteredLines: string[] = [];
-
-  for (let line of lines) {
-    const trimmed = line.trim();
-    
-    // Skip reference headers completely
-    if (trimmed.toLowerCase().includes("web search sources:") || trimmed.toLowerCase() === "sources:") {
-      continue;
-    }
-
-    // Match bulleted or raw google source formats
-    const sourceMatch = trimmed.match(/^[*•+-]\s+\*?\*?Source\s*\(([^)]+)\)\*?\*?:?\s*\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
-    if (sourceMatch) {
-      const engine = sourceMatch[1].trim();
-      const label = sourceMatch[2].trim();
-      const url = sourceMatch[3].trim();
-      sources.push({
-        id: `${label}-${url}-${sources.length}`,
-        label,
-        url,
-        engine
-      });
-      continue;
-    }
-
-    const directMatch = trimmed.match(/^Source\s*\(([^)]+)\):\s*\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
-    if (directMatch) {
-      const engine = directMatch[1].trim();
-      const label = directMatch[2].trim();
-      const url = directMatch[3].trim();
-      sources.push({
-        id: `${label}-${url}-${sources.length}`,
-        label,
-        url,
-        engine
-      });
-      continue;
-    }
-
-    filteredLines.push(line);
-  }
-
-  const mainText = filteredLines.join("\n").trim();
-  return { mainText, sources };
-}
-
-function SourcesReferenceGrid({ sources }: { sources: ExtractedSource[] }) {
-  if (sources.length === 0) return null;
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.3 }}
-      className="mt-4 pt-3.5 border-t border-[#00f3ff]/20"
-    >
-      <div className="flex items-center gap-2 mb-2.5">
-        <span className="w-2 h-2 rounded-full bg-[#00f3ff] animate-ping will-change-transform" />
-        <span className="text-[10px] font-mono tracking-widest text-[#00f3ff] uppercase font-bold flex items-center gap-1.5">
-          🌐 INTEL RETRIEVAL RADAR // {sources.length} VERIFIED SOURCES
-        </span>
-      </div>
-      
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {sources.map((source, index) => {
-          let hostname = "";
-          try {
-            hostname = new URL(source.url).hostname;
-          } catch (_) {
-            hostname = source.label;
-          }
-          const cleanHostname = hostname.replace(/^www\./i, "");
-          const faviconUrl = `https://www.google.com/s2/favicons?sz=64&domain=${cleanHostname}`;
-
-          return (
-            <motion.a
-              key={source.id}
-              href={source.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: index * 0.05 }}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="group flex items-center gap-3 p-2.5 rounded-xl border border-[#00f3ff]/20 bg-[#03091e]/70 hover:bg-[#00f3ff]/10 hover:border-[#00f3ff]/50 text-slate-300 hover:text-white transition-all shadow-md cursor-pointer backdrop-blur-md"
-            >
-              <div className="w-7 h-7 rounded-lg bg-black/60 border border-[#00f3ff]/30 flex items-center justify-center p-1 group-hover:border-[#00f3ff] shrink-0 group-hover:">
-                <img
-                  src={faviconUrl}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  onError={(e) => { (e.target as HTMLElement).style.display = "none";
-                  }}
-                  className="w-4 h-4 object-contain rounded-xs"
-                />
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className="text-[11px] font-bold truncate tracking-wide text-slate-200 group-hover:text-[#00f3ff]">
-                  {source.label}
-                </div>
-                <div className="text-[8.5px] text-slate-400 font-mono flex items-center gap-1.5 mt-0.5 truncate uppercase">
-                  <span className="px-1 py-0.2 rounded bg-[#00f3ff]/15 border border-[#00f3ff]/30 text-[#00f3ff] scale-90 origin-left font-bold">
-                    {source.engine}
-                  </span>
-                  <span className="truncate">{cleanHostname}</span>
-                </div>
-              </div>
-
-              <ExternalLink size={13} className="text-slate-500 group-hover:text-[#00f3ff] transition-colors shrink-0 mr-1" />
-            </motion.a>
-          );
-        })}
-      </div>
-    </motion.div>
-  );
-}
-
-function tryRepairAndParseJson(jsonStr: string): any {
-  let str = jsonStr.trim();
-  
-  // 1. Direct parse
-  try {
-    return JSON.parse(str);
-  } catch (_) {}
-
-  // 2. Pre-clean control characters and backslashes
-  // Replace true newlines inside double-quotes with \n to avoid JSON parse failures
-  try {
-    let inString = false;
-    let result = "";
-    for (let i = 0; i < str.length; i++) {
-      const char = str[i];
-      if (char === '"' && (i === 0 || str[i - 1] !== '\\')) {
-        inString = !inString;
-        result += char;
-      } else if (inString) {
-        if (char === '\n') {
-          result += '\\n';
-        } else if (char === '\r') {
-          result += '\\r';
-        } else if (char === '\t') {
-          result += '\\t';
-        } else {
-          result += char;
-        }
-      } else {
-        result += char;
-      }
-    }
-    str = result;
-  } catch (_) {}
-
-  // 3. Remove trailing commas before closing symbols
-  str = str.replace(/,\s*([}\]])/g, "$1");
-
-  // Try parsing again
-  try {
-    return JSON.parse(str);
-  } catch (_) {}
-
-  // 4. Handle truncated or cut-off JSON (missing closing braces/brackets)
-  try {
-    let inString = false;
-    let escape = false;
-    const stack: ("{" | "[")[] = [];
-    let cleaned = "";
-
-    for (let i = 0; i < str.length; i++) {
-      const char = str[i];
-      if (escape) {
-        escape = false;
-        cleaned += char;
-        continue;
-      }
-
-      if (char === '\\') {
-        escape = true;
-        cleaned += char;
-        continue;
-      }
-
-      if (char === '"') {
-        inString = !inString;
-        cleaned += char;
-        continue;
-      }
-
-      if (inString) {
-        cleaned += char;
-        continue;
-      }
-
-      if (char === '{') {
-        stack.push('{');
-      } else if (char === '[') {
-        stack.push('[');
-      } else if (char === '}') {
-        if (stack[stack.length - 1] === '{') {
-          stack.pop();
-        }
-      } else if (char === ']') {
-        if (stack[stack.length - 1] === '[') {
-          stack.pop();
-        }
-      }
-      cleaned += char;
-    }
-
-    if (inString) {
-      cleaned += '"';
-    }
-
-    for (let j = stack.length - 1; j >= 0; j--) {
-      const open = stack[j];
-      if (open === '{') {
-        cleaned += '}';
-      } else if (open === '[') {
-        cleaned += ']';
-      }
-    }
-
-    cleaned = cleaned.trim().replace(/,(\s*[}\]])/g, "$1").replace(/,\s*$/, "");
-
-    try {
-      return JSON.parse(cleaned);
-    } catch (_) {
-      // 5. Aggressive regex fallback
-      const titleMatch = str.match(/"title"\s*:\s*"([^"]+)"/);
-      const subjectMatch = str.match(/"subject"\s*:\s*"([^"]+)"/);
-      const descMatch = str.match(/"description"\s*:\s*"([^"]+)"/);
-
-      const sectionsList: any[] = [];
-      const sectionBlocks = str.split(/\{\s*"heading"/g);
-      if (sectionBlocks.length > 1) {
-        for (let i = 1; i < sectionBlocks.length; i++) {
-          const s = sectionBlocks[i];
-          const headingM = s.match(/^\s*:\s*"([^"]+)"/);
-          const contentM = s.match(/"content"\s*:\s*"([^"]+)"/);
-          
-          const bullets: string[] = [];
-          const bulletBlock = s.match(/"bulletPoints"\s*:\s*\[([\s\S]*?)\]/);
-          if (bulletBlock) {
-            const matchesObj = bulletBlock[1].match(/"([^"]+)"/g);
-            if (matchesObj) {
-              matchesObj.forEach(m => bullets.push(m.replace(/"/g, "")));
-            }
-          }
-
-          if (headingM || contentM) {
-            sectionsList.push({
-              heading: headingM ? headingM[1] : `Section ${i}`,
-              content: contentM ? contentM[1] : "",
-              bulletPoints: bullets
-            });
-          }
-        }
-      }
-
-      if (titleMatch || subjectMatch || sectionsList.length > 0) {
-        return {
-          title: titleMatch ? titleMatch[1] : "Generated PDF Notes",
-          subject: subjectMatch ? subjectMatch[1] : "General Study",
-          author: "JARVIS OS",
-          description: descMatch ? descMatch[1] : "",
-          sections: sectionsList
-        };
-      }
-    }
-  } catch (err) {
-    console.error("PDF bracket repair fail:", err);
-  }
-
-  return null;
-}
-
-function extractAnnotatePdfToken(text: string): { cleanedText: string; annotateTargets: any[] | null } {
-  const tokenPrefix = "[ANNOTATE_PDF:";
-  const startIndex = text.indexOf(tokenPrefix);
-  if (startIndex === -1) {
-    return { cleanedText: text, annotateTargets: null };
-  }
-
-  let bracketCount = 0;
-  let endIndex = -1;
-  const len = text.length;
-
-  for (let i = startIndex; i < len; i++) {
-    const char = text[i];
-    if (char === '[') bracketCount++;
-    else if (char === ']') {
-      bracketCount--;
-      if (bracketCount === 0) {
-        endIndex = i;
-        break;
-      }
-    }
-  }
-
-  if (endIndex === -1) endIndex = len - 1;
-
-  const tokenContent = text.substring(startIndex + tokenPrefix.length, endIndex).trim();
-  const fullToken = text.substring(startIndex, endIndex + 1);
-  const cleanedText = text.replace(fullToken, "").trim();
-
-  let annotateTargets = null;
-  try {
-    let cleanContent = tokenContent.trim();
-    if (cleanContent.startsWith('```json')) cleanContent = cleanContent.replace(/^```json/, '');
-    else if (cleanContent.startsWith('```')) cleanContent = cleanContent.replace(/^```/, '');
-    if (cleanContent.endsWith('```')) cleanContent = cleanContent.replace(/```$/, '');
-    cleanContent = cleanContent.trim();
-    annotateTargets = JSON.parse(cleanContent);
-  } catch (err) {
-    console.error("Failed to parse ANNOTATE_PDF token JSON:", tokenContent);
-  }
-
-  return { cleanedText, annotateTargets };
-}
-
-function extractGeneratePdfToken(text: string): { cleanedText: string; pdfData: any; pdfHtml: string | null; rawJson: string | null } {
-  const tokenPrefix = "[GENERATE_PDF:";
-  const startIndex = text.indexOf(tokenPrefix);
-  if (startIndex === -1) {
-    return { cleanedText: text, pdfData: null, pdfHtml: null, rawJson: null };
-  }
-
-  let bracketCount = 0;
-  let endIndex = -1;
-  const len = text.length;
-
-  for (let i = startIndex; i < len; i++) {
-    const char = text[i];
-    if (char === '[') {
-      bracketCount++;
-    } else if (char === ']') {
-      bracketCount--;
-      if (bracketCount === 0) {
-        endIndex = i;
-        break;
-      }
-    }
-  }
-
-  if (endIndex === -1) {
-    endIndex = len - 1;
-  }
-
-  const tokenContent = text.substring(startIndex + tokenPrefix.length, endIndex).trim();
-  const fullToken = text.substring(startIndex, endIndex + 1);
-
-  // Clean the text by removing the exact fullToken block
-  const cleanedText = text.replace(fullToken, "").trim();
-
-  let pdfData = null;
-  let pdfHtml = null;
-  
-  if (tokenContent.startsWith("<") || tokenContent.includes("<!DOCTYPE html>") || tokenContent.includes("<html")) {
-    pdfHtml = tokenContent;
-  } else {
-    try {
-      pdfData = JSON.parse(tokenContent);
-    } catch (err) {
-      pdfData = tryRepairAndParseJson(tokenContent);
-    }
-  }
-
-  return { cleanedText, pdfData, pdfHtml, rawJson: tokenContent };
-}
-
-function ChatMessageContent({ text, isTypingActive, onTypingComplete, sender }: ChatMessageContentProps & { isTypingActive?: boolean; onTypingComplete?: () => void }) {
-  const { mainText, sources } = useMemo(() => parseMessageAndSources(text), [text]);
-  const [displayedText, setDisplayedText] = useState(() => isTypingActive ? "" : mainText);
-
-  useEffect(() => {
-    if (!isTypingActive) {
-      setDisplayedText(mainText);
-      return;
-    }
-
-    const totalLen = mainText.length;
-    if (totalLen === 0) {
-      onTypingComplete?.();
-      return;
-    }
-
-    // Dynamic typing speed:
-    const targetDuration = Math.min(1200, Math.max(400, totalLen * 2.5));
-    const tickInterval = 16; // ~60fps
-    const totalTicks = Math.max(1, Math.round(targetDuration / tickInterval));
-    const charsPerTick = Math.max(1, Math.ceil(totalLen / totalTicks));
-
-    let currentLength = 0;
-    const timer = setInterval(() => {
-      currentLength += charsPerTick;
-      if (currentLength >= totalLen) {
-        setDisplayedText(mainText);
-        clearInterval(timer);
-        onTypingComplete?.();
-      } else {
-        let sub = mainText.substring(0, currentLength);
-        
-        // Auto-close markdown blocks so rendering doesn't break while streaming
-        const codeBlockCount = (sub.match(/```/g) || []).length;
-        if (codeBlockCount % 2 !== 0) {
-          sub += "\n```";
-        }
-        
-        const blockMathCount = (sub.match(/\$\$/g) || []).length;
-        if (blockMathCount % 2 !== 0) {
-          sub += "\n$$";
-        } else {
-          const withoutBlockMath = sub.replace(/\$\$/g, "");
-          const withoutEscapedDollars = withoutBlockMath.replace(/\\\$/g, "");
-          const singleDollarCount = (withoutEscapedDollars.match(/\$/g) || []).length;
-          if (singleDollarCount % 2 !== 0) {
-            sub += "$";
-          }
-        }
-
-        const latexBlockOpenCount = (sub.match(/\\\[/g) || []).length;
-        const latexBlockCloseCount = (sub.match(/\\\]/g) || []).length;
-        if (latexBlockOpenCount > latexBlockCloseCount) {
-          sub += "\\]";
-        }
-
-        const latexInlineOpenCount = (sub.match(/\\\(/g) || []).length;
-        const latexInlineCloseCount = (sub.match(/\\\)/g) || []).length;
-        if (latexInlineOpenCount > latexInlineCloseCount) {
-          sub += "\\)";
-        }
-        
-        const thinkOpen = (sub.match(/<think>/gi) || []).length;
-        const thinkClose = (sub.match(/<\/think>/gi) || []).length;
-        if (thinkOpen > thinkClose) {
-          sub += "\n</think>";
-        }
-
-        setDisplayedText(sub);
-      }
-    }, tickInterval);
-
-    return () => clearInterval(timer);
-  }, [mainText, isTypingActive, onTypingComplete]);
-
-  // Strip any partially typed bracket commands from displaying during active typing
-  let sanitizedDisplayedText = displayedText;
-  if (isTypingActive) {
-    const extracted = extractGeneratePdfToken(sanitizedDisplayedText);
-    sanitizedDisplayedText = extracted.cleanedText;
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/\[GENERATE_PDF:[\s\S]*/g, ""); 
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/\[SEARCH_YOUTUBE:[\s\S]*?\]/g, "");
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/\[SEARCH_YOUTUBE:[\s\S]*/g, ""); 
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/\[OPEN_BROWSER:[\s\S]*?\]/g, "");
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/\[OPEN_BROWSER:[\s\S]*/g, ""); 
-  }
-
-  // ALWAYS hide WeasyPrint python script blocks in the chat box so they are only displayed after clicking the Code button
-  if (sanitizedDisplayedText.toLowerCase().includes("weasyprint") || sanitizedDisplayedText.includes("[GENERATE_PDF")) {
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/```python[\s\S]*?```/g, "");
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/```python[\s\S]*/g, "");
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/```[\s\S]*?```/g, "");
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/```[\s\S]*/g, "");
-    // Clean up empty lines or double spaces left behind by the removed blocks
-    sanitizedDisplayedText = sanitizedDisplayedText.replace(/^\s*$(?:\r\n?|\n)/gm, "");
-  }
-
-  // Robustly extract and clean PDF token
-  const pdfExtraction = extractGeneratePdfToken(sanitizedDisplayedText);
-  let cleanedText = pdfExtraction.cleanedText;
-  let pdfData: any = null;
-  let pdfHtml: string | null = null;
-  
-  // Also extract annotation token
-  const annotationExtraction = extractAnnotatePdfToken(cleanedText);
-  cleanedText = annotationExtraction.cleanedText;
-  let annotateTargets: any[] | null = null;
-
-  const { latestPdfUrl } = arguments[0] as ChatMessageContentProps;
-
-  const [annotatedPdfBase64, setAnnotatedPdfBase64] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isTypingActive && annotationExtraction.annotateTargets && latestPdfUrl) {
-      // Execute annotation
-      annotatePdf(latestPdfUrl, annotationExtraction.annotateTargets)
-        .then(res => setAnnotatedPdfBase64(res))
-        .catch(err => console.error("Annotation failed:", err));
-    }
-  }, [isTypingActive, annotationExtraction.annotateTargets, latestPdfUrl]);
-
-  if (!isTypingActive) {
-    pdfData = pdfExtraction.pdfData;
-    pdfHtml = pdfExtraction.pdfHtml;
-    annotateTargets = annotationExtraction.annotateTargets;
-  }
-
-  let ytQuery: string | null = null;
-  const youtubeMatch = cleanedText.match(/\[SEARCH_YOUTUBE:\s*(["']?)([\s\S]*?)\1\]/);
-  if (youtubeMatch) {
-    cleanedText = cleanedText.replace(/\[SEARCH_YOUTUBE:\s*(["']?)[\s\S]*?\1\]/g, "").trim();
-    if (!isTypingActive) {
-      ytQuery = youtubeMatch[2].trim();
-    }
-  }
-
-  let browserUrl: string | null = null;
-  let browserTitle: string | null = null;
-  const browserMatch = cleanedText.match(/\[OPEN_BROWSER:\s*(["']?)([\s\S]*?)\1(?:\s*,\s*(["']?)([\s\S]*?)\3)?\]/);
-  if (browserMatch) {
-    cleanedText = cleanedText.replace(/\[OPEN_BROWSER:\s*(["']?)[\s\S]*?\1(?:\s*,\s*(["']?)[\s\S]*?\2)?\]/g, "").trim();
-    if (!isTypingActive) {
-      browserUrl = browserMatch[2].trim();
-      browserTitle = browserMatch[4] ? browserMatch[4].trim() : null;
-    }
-  }
-
-  let thoughtProcess: string | null = null;
-  const thinkMatch = cleanedText.match(/<think>([\s\S]*?)<\/think>/i);
-  if (thinkMatch) {
-    thoughtProcess = thinkMatch[1].trim();
-    cleanedText = cleanedText.replace(/<think>[\s\S]*?<\/think>/i, "").trim();
-  } else if (isTypingActive) {
-    const partialThinkMatch = cleanedText.match(/<think>([\s\S]*)/i);
-    if (partialThinkMatch) {
-       thoughtProcess = partialThinkMatch[1].trim();
-       cleanedText = cleanedText.replace(/<think>([\s\S]*)/i, "").trim();
-    }
-  }
-
-  return (
-    <div className="space-y-1.5 break-words">
-      {thoughtProcess && (
-        <ThoughtProcessCard thoughtProcess={thoughtProcess} isTypingActive={!!isTypingActive} />
-      )}
-      {cleanedText && (
-        <div className="inline-block w-full">
-          <JarvisMarkdownRenderer 
-            content={cleanedText} 
-          />
-          {isTypingActive && (
-            <motion.span
-              animate={{ opacity: [1, 0, 1] }}
-              transition={{ repeat: Infinity, duration: 0.8, ease: "easeInOut" }}
-              className="inline-block w-1.5 h-3.5 bg-[#00f3ff] rounded-xs ml-1 align-middle"
-            />
-          )}
-        </div>
-      )}
-
-      {pdfData && (
-        <InteractivePDFCard data={pdfData} />
-      )}
-
-      {pdfHtml && (
-        <HTMLPDFCard htmlContent={pdfHtml} />
-      )}
-
-      {annotatedPdfBase64 && (
-        <AnnotatedPDFCard pdfBase64={annotatedPdfBase64} count={annotateTargets?.length || 0} />
-      )}
-
-      {ytQuery && (
-        <YouTubeSearchEnhancedCardWrapper query={ytQuery} />
-      )}
-
-      {browserUrl && (
-        <InteractiveBrowserCard url={browserUrl} title={browserTitle || ""} />
-      )}
-
-      {sources && sources.length > 0 && !isTypingActive && (
-        <SourcesReferenceGrid sources={sources} />
-      )}
-    </div>
-  );
-}
-
-function generateIframeSrcDoc(code: string, language: string) {
-  const consoleInterceptScript = `
-    <script>
-      (function() {
-        const _log = console.log;
-        const _error = console.error;
-        const _warn = console.warn;
-        
-        function sendToParent(type, args) {
-          try {
-            const serialized = Array.from(args).map(arg => {
-              if (typeof arg === 'object') {
-                try { return JSON.stringify(arg); } catch(e) { return String(arg); }
-              }
-              return String(arg);
-            }).join(' ');
-            window.parent.postMessage({ type: 'CONSOLE_LOG', logType: type, content: serialized }, '*');
-          } catch(e) {}
-        }
-        
-        console.log = function() {
-          sendToParent('log', arguments);
-          _log.apply(console, arguments);
-        };
-        console.error = function() {
-          sendToParent('error', arguments);
-          _error.apply(console, arguments);
-        };
-        console.warn = function() {
-          sendToParent('warn', arguments);
-          _warn.apply(console, arguments);
-        };
-        
-        window.onerror = function(message, source, lineno, colno, error) {
-          if (message && (message === 'Script error.' || message.toString().includes('Script error'))) {
-            return true; // Ignore cross-origin, uninformative script errors
-          }
-          sendToParent('error', [message + ' (line ' + lineno + ')']);
-          return false;
-        };
-      })();
-    </script>
-  `;
-
-  const lang = language.toLowerCase();
-  
-  if (lang === "html") {
-    if (code.includes("<head>")) {
-      return code.replace("<head>", `<head>\n${consoleInterceptScript}\n`);
-    }
-    return `<!DOCTYPE html><html><head>${consoleInterceptScript}</head><body>${code}</body></html>`;
-  }
-  
-  if (lang === "css") {
-    return `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        ${consoleInterceptScript}
-        <style>${code}</style>
-      </head>
-      <body style="padding: 20px; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fafafa; color: #1e293b;">
-        <div style="max-width: 450px; margin: 0 auto; padding: 24px; border-radius: 12px; background: white; box-sizing: border-box; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.05);">
-          <h3 style="margin-top: 0; color: #0f172a; font-size: 16px; font-weight: 700;">CSS Live Preview Container</h3>
-          <p style="font-size: 13px; color: #475569; line-height: 1.5;">This workspace is styled under your loaded style sheets.</p>
-          <div style="display: flex; gap: 8px; margin-top: 16px;">
-            <button style="padding: 8px 16px; font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer; color: white; background: #00f3ff; border: none; ">Primary action</button>
-            <button style="padding: 8px 16px; font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer; background: transparent; border: 1px solid #cbd5e1; color: #475569;">Secondary action</button>
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-  }
-  
-  if (lang === "javascript" || lang === "js") {
-    return `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        ${consoleInterceptScript}
-      </head>
-      <body style="padding: 15px; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #03071c; color: #f1f5f9;">
-        <div style="padding: 12px; border-radius: 8px; background: rgba(0, 243, 255, 0.03); border: 1px solid rgba(0, 243, 255, 0.15);">
-          <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
-            <span style="font-size: 11px; font-weight: 700; color: #00f3ff; font-family: monospace;">EXECUTION BUFFER STATUS</span>
-          </div>
-          <p style="font-size: 10px; color: #94a3b8; font-family: monospace; margin: 0 0 8px 0;">Script executing parent routines inline...</p>
-          <div id="output" style="padding: 8px; border-radius: 6px; background: #01040f; border: 1px solid rgba(0, 243, 255, 0.08); font-family: monospace; font-size: 10.5px; color: #67e8f9; min-height: 30px; white-space: pre-wrap;">(Waiting execution events)</div>
-        </div>
-        <script>
-          const outputElement = document.getElementById('output');
-          window.write = function(...args) {
-            outputElement.innerText = (outputElement.innerText === "(Waiting execution events)" ? "" : outputElement.innerText) + args.join(' ') + '\\n';
-          };
-          try {
-            console.log("Secure JS Sandbox Boot complete.");
-            ${code}
-          } catch(err) {
-            console.error(err.message || String(err));
-          }
-        </script>
-      </body>
-      </html>
-    `;
-  }
-  
-  if (lang === "svg" || lang === "xml") {
-    if (code.trim().startsWith("<svg")) {
-      return `<!DOCTYPE html><html><body style="display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #fafafa; padding: 15px;">${code}</body></html>`;
-    }
-    return code;
-  }
-  
-  return "";
-}
-
-function getSimulatedCodeOutput(code: string, language: string) {
-  const lang = language.toLowerCase();
-  
-  if (lang === "json") {
-    try {
-      const parsed = JSON.parse(code);
-      return `[JSON structure parsed successfully]\n• Root type: ${Array.isArray(parsed) ? "Array" : "Object"}\n• Field keys: ${Object.keys(parsed).join(", ")}\n\nFormat check: valid specification JSON.`;
-    } catch(e: any) {
-      return `🔴 Parsing Mismatch: Invalid JSON Spec\n${e.message || String(e)}`;
-    }
-  }
-  
-  if (lang === "sql") {
-    const lines = [];
-    if (code.toLowerCase().includes("select")) {
-      lines.push("⚙️ SQL Query Engine matching traces...");
-      lines.push("✓ Scanning indexes and execution plans...");
-      lines.push("✓ Transaction committed successfully (OK)");
-      lines.push("\nData rows output (SIMULATED):");
-      lines.push("+----+-------------+------------------------+");
-      lines.push("| id | first_name  | login_status           |");
-      lines.push("+----+-------------+------------------------+");
-      lines.push("| 1  | Jarvis SYS  | ACTIVE DIRECTORY       |");
-      lines.push("| 2  | Engineer    | VISITOR CREDENTIAL     |");
-      lines.push("+----+-------------+------------------------+");
-      lines.push("(2 rows returned in 0.04s)");
-    } else {
-      lines.push("⚙️ SQL Mutation Parser matching...");
-      lines.push("✓ Statement run successfully. Database indexes updated.");
-      lines.push("✓ Rows altered: 1 row inside operator database.");
-    }
-    return lines.join("\n");
-  }
-
-  // Python simulator parser
-  const lines = code.split("\n");
-  const extractedPrints: string[] = [];
-  
-  lines.forEach(line => {
-    // Match print statements with dynamic content
-    const printMatch = line.match(/print\s*\(\s*f?["']([\s\S]*?)["']\s*\)/);
-    if (printMatch) {
-      extractedPrints.push(printMatch[1]);
-    } else {
-      const simpleValMatch = line.match(/print\s*\(\s*([a-zA-Z_0-9]+)\s*\)/);
-      if (simpleValMatch) {
-        extractedPrints.push(`[Variable value of ${simpleValMatch[1]}]`);
-      }
-    }
-  });
-
-  if (extractedPrints.length > 0) {
-    return extractedPrints.map(p => `>>> ${p}`).join("\n");
-  }
-
-  return `⚙️ Secure Python runtime environment started...\n✓ Standard dependencies validated\n✓ Compiled successfully containing zero warnings\n\n[Console Return - Exit Code (0)]`;
-}
-
-function openCodePreviewInNewTab(code: string, language: string) {
-  const langLower = language.toLowerCase();
-  const isVisual = ["html", "css", "javascript", "js", "svg", "xml"].includes(langLower);
-  
-  // Create safe string representations for the code viewer panel
-  const safeCode = code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  
-  // Escape backticks, backslashes, and target tags so they can be injected safely inside the new tab template script
-  const escapedCodeString = code
-    .replace(/\\/g, "\\\\")
-    .replace(/`/g, "\\`")
-    .replace(/\$/g, "\\$")
-    .replace(/<\/script>/g, "<\\/script>");
-
-  const simulatedOutput = getSimulatedCodeOutput(code, language);
-  const escapedSimulatedOutput = simulatedOutput
-    .replace(/\\/g, "\\\\")
-    .replace(/`/g, "\\`")
-    .replace(/\$/g, "\\$");
-
-  const iframeSrcDoc = generateIframeSrcDoc(code, language);
-  const escapedIframeSrcDoc = iframeSrcDoc
-    .replace(/\\/g, "\\\\")
-    .replace(/`/g, "\\`")
-    .replace(/\$/g, "\\$")
-    .replace(/<\/script>/g, "<\\/script>");
-
-  const htmlContent = `<!DOCTYPE html>
-<html lang="en" class="h-full">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>🤖 JARVIS Core Code Sandbox Workspace - Run Preview</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            cyber: {
-              bg: '#02050f',
-              card: '#070d24',
-              accent: '#00f3ff',
-              border: 'rgba(0, 243, 255, 0.2)',
-              text: '#f1f5f9'
-            }
-          },
-          fontFamily: {
-            sans: ['Inter', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace']
-          }
-        }
-      }
-    }
-  </script>
-  <style>
-    body {
-      font-family: 'Inter', sans-serif;
-      background-color: #02050f;
-      color: #f1f5f9;
-    }
-    .custom-scrollbar::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-    .custom-scrollbar::-webkit-scrollbar-track {
-      background: rgba(0, 243, 255, 0.02);
-    }
-    .custom-scrollbar::-webkit-scrollbar-thumb {
-      background: rgba(0, 243, 255, 0.15);
-      border-radius: 4px;
-    }
-    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-      background: rgba(0, 243, 255, 0.3);
-    }
-  </style>
-</head>
-<body class="h-full flex flex-col overflow-hidden">
-  
-  <!-- Header App Bar -->
-  <header class="flex items-center justify-between px-5 py-3 bg-[#050b1d] border-b border-cyber/border shrink-0">
-    <div class="flex items-center gap-3">
-      <div class="w-2.5 h-2.5 rounded-full bg-[#00f3ff] animate-pulse"></div>
-      <div>
-        <h1 class="text-sm font-black tracking-wider text-white font-mono flex items-center gap-1.5">
-          🤖 JARVIS <span class="text-[#00f3ff]">SYSTEM RUNNER v2.5</span>
-        </h1>
-        <p class="text-[9px] text-[#00f3ff]/50 font-mono tracking-wide uppercase select-none">EXPERIMENTAL CODE SANDBOX ENVIRONMENT</p>
-      </div>
-    </div>
-    
-    <div class="flex items-center gap-3">
-      <span class="text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-[#00f3ff]/10 text-[#00f3ff] border border-[#00f3ff]/30 font-mono uppercase tracking-widest text-xs">
-        ${language}
-      </span>
-      <button onclick="window.close()" class="text-xs font-bold text-rose-400/90 hover:text-rose-400 hover:bg-rose-500/10 border border-rose-500/25 px-3 py-1 rounded transition-all focus:outline-none cursor-pointer">
-        CLOSE WORKSPACE
-      </button>
-    </div>
-  </header>
-
-  <!-- Main Container -->
-  <main class="flex-1 flex overflow-hidden">
-    <!-- Left Navigation & Sidebar Info -->
-    <aside class="w-60 bg-[#040817] border-r border-cyber/border flex flex-col justify-between p-4 hidden md:flex shrink-0">
-      <div class="space-y-5">
-        <div>
-          <h2 class="text-[10px] font-black tracking-widest text-[#00f3ff]/60 uppercase mb-2 font-mono">WORKSPACE DETAILS</h2>
-          <div class="bg-black/40 p-3 rounded-lg border border-cyber/border space-y-2 text-xs font-mono">
-            <div class="flex justify-between"><span class="text-gray-400 font-medium">Environment:</span> <span class="text-[#00f3ff] font-bold">Node.js sandbox</span></div>
-            <div class="flex justify-between"><span class="text-gray-400 font-medium">Engine status:</span> <span class="text-emerald-400 font-bold flex items-center gap-1">● READY</span></div>
-            <div class="flex justify-between"><span class="text-gray-400 font-medium">Timestamp:</span> <span class="text-gray-300">${new Date().toLocaleTimeString()}</span></div>
-          </div>
-        </div>
-
-        <div>
-          <h2 class="text-[10px] font-black tracking-widest text-[#00f3ff]/60 uppercase mb-2 font-mono">CONTROLS & ACTION</h2>
-          <div class="flex flex-col gap-2">
-            <button onclick="copyToClipboard()" class="w-full flex items-center justify-center gap-2 text-xs font-bold bg-[#00f3ff]/10 hover:bg-[#00f3ff]/20 text-[#00f3ff] border border-[#00f3ff]/30 py-2 rounded-lg transition-all focus:outline-none cursor-pointer">
-              📄 COPY CODE SOURCE
-            </button>
-            <button onclick="window.location.reload()" class="w-full flex items-center justify-center gap-2 text-xs font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/25 py-2 rounded-lg transition-all focus:outline-none cursor-pointer">
-              🔄 RERUN & COMPILE
-            </button>
-          </div>
-        </div>
-
-        <div class="pt-1">
-          <h2 class="text-[10px] font-black tracking-widest text-[#00f3ff]/60 uppercase mb-2 font-mono">SUPPORTED RUNTIMES</h2>
-          <p class="text-[10px] text-gray-400 leading-relaxed font-mono">
-            JARVIS parses Python simulator prints, SQL mutations, JSON objects, CSS layouts, JS logic, and fully responsive HTML pages.
-          </p>
-        </div>
-      </div>
-
-      <div class="text-[9px] text-[#00f3ff]/40 font-mono text-center">
-        POWERED BY DEEPMIND GEMINI 3.5
-      </div>
-    </aside>
-
-    <!-- Right Workspace Panel -->
-    <div class="flex-1 flex flex-col overflow-hidden bg-cyber/bg relative">
-      <!-- Workspace View Select Tabs -->
-      <div class="flex items-center justify-between px-4 bg-[#030614] border-b border-cyber/border shrink-0 select-none">
-        <div class="flex items-center gap-1 py-1">
-          ${isVisual ? `
-          <button id="btn-preview" onclick="switchTab('preview')" class="flex items-center gap-2 text-xs font-bold px-4 py-3 border-b-2 border-[#00f3ff] text-white focus:outline-none transition-all cursor-pointer font-mono">
-            🖥️ VISUAL LIVE VIEWPORT
-          </button>
-          ` : ''}
-          <button id="btn-terminal" onclick="switchTab('terminal')" class="flex items-center gap-2 text-xs font-bold px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-white focus:outline-none transition-all cursor-pointer font-mono">
-            📟 TERMINAL STDOUT LOGS
-          </button>
-          <button id="btn-source" onclick="switchTab('source')" class="flex items-center gap-2 text-xs font-bold px-4 py-3 border-b-2 border-transparent text-gray-400 hover:text-white focus:outline-none transition-all cursor-pointer font-mono">
-            💾 SOURCE WORKSPACE
-          </button>
-        </div>
-
-        <div class="text-[10px] text-[#00f3ff]/70 font-mono flex items-center gap-1.5 pr-2">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-          REALTIME AGENT INTEGRATION ACTIVATED
-        </div>
-      </div>
-
-      <!-- Tab Contents Area -->
-      <div class="flex-1 overflow-hidden relative">
-        <!-- Tab 1: Live IFrame Viewport -->
-        ${isVisual ? `
-        <div id="tab-preview" class="w-full h-full bg-white relative">
-          <iframe id="preview-iframe" sandbox="allow-scripts allow-modals allow-same-origin" class="w-full h-full border-none bg-white" title="Live Preview Container"></iframe>
-        </div>
-        ` : ''}
-
-        <!-- Tab 2: Terminal Output Logs -->
-        <div id="tab-terminal" class="w-full h-full bg-[#01040f] p-5 flex flex-col font-mono text-xs overflow-y-auto custom-scrollbar ${isVisual ? 'hidden' : ''}">
-          <div class="flex items-center justify-between border-b border-cyber/border pb-2 mb-3">
-            <span class="text-[10px] text-[#00f3ff] font-bold tracking-wider">📟 TERMINAL STANDARD EXECUTOR</span>
-            <button onclick="clearTerminal()" class="text-[9px] bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/25 px-2 py-0.5 rounded transition-all focus:outline-none cursor-pointer">
-              CLEAR TERM
-            </button>
-          </div>
-          <div id="console-output" class="flex-1 space-y-1.5 overflow-y-auto custom-scrollbar font-mono leading-relaxed text-slate-300 pr-2">
-            <!-- Simulated runtime logs go here -->
-          </div>
-        </div>
-
-        <!-- Tab 3: Code Viewer -->
-        <div id="tab-source" class="w-full h-full p-5 bg-[#01030b] overflow-auto custom-scrollbar hidden">
-          <div class="flex items-center justify-between border-b border-cyber/border pb-2 mb-3">
-            <span class="text-[10px] text-gray-450 font-mono uppercase tracking-wider">📜 RAW COMPILED CODE TEXT</span>
-          </div>
-          <pre class="font-mono text-[11px] text-slate-200 leading-relaxed whitespace-pre pl-1"><code id="code-content">${safeCode}</code></pre>
-        </div>
-      </div>
-    </div>
-  </main>
-
-  <!-- Custom Floating Toast notifications -->
-    <span class="w-1.5 h-1.5 rounded-full bg-[#00f3ff] animate-pulse"></span>
-  </div>
-
-  <script>
-    const code = \`${escapedCodeString}\`;
-    const simulatedStdout = \`${escapedSimulatedOutput}\`;
-    const iframeSrcDoc = \`${escapedIframeSrcDoc}\`;
-    const language = "${language.toLowerCase()}";
-    const isVisual = ${isVisual};
-
-    let activeTab = isVisual ? "preview" : "terminal";
-    const consoleOutputEl = document.getElementById("console-output");
-
-    // Initialize application preview
-    document.addEventListener("DOMContentLoaded", () => {
-      // 1. Loading standard logs or simulated logs
-      if (simulatedStdout) {
-        logToTerminal(simulatedStdout, "info");
-      }
-      
-      logToTerminal("🚀 JARVIS Sandbox runtime initialization complete.", "sys");
-      logToTerminal("⚙️ Host compilation process bound successfully.", "sys");
-
-      // 2. Set srcDoc if rendering is visual
-      if (isVisual) {
-        const previewIframe = document.getElementById("preview-iframe");
-        if (previewIframe) {
-          previewIframe.srcdoc = iframeSrcDoc;
-        }
-      }
-
-      // 3. Listen to messages from child iframe console.log interceptions
-      window.addEventListener("message", (e) => { if (e.data && e.data.type === 'CONSOLE_LOG') {
-          let category = "log";
-          if (e.data.logType === 'error') category = "error";
-          if (e.data.logType === 'warn') category = "warn";
-          
-          logToTerminal(e.data.content, category);
-        }
-      });
-    });
-
-    function logToTerminal(message, type = "log") {
-      if (!consoleOutputEl) return;
-      const row = document.createElement("div");
-      
-      // Filter empty lines or standard separators
-      if (!message || message.trim() === "") return;
-      
-      row.className = "py-1.5 border-l-2 pl-2 rounded-r bg-black/5 " + 
-        (type === "error" ? "border-rose-500 text-rose-400 bg-rose-500/5 font-semibold" :
-         type === "warn" ? "border-amber-500 text-amber-300 bg-amber-500/5 font-medium" :
-         type === "sys" ? "border-[#00f3ff] text-[#00f3ff] bg-[#00f3ff]/5 font-black" :
-         "border-emerald-500 text-slate-200");
-      
-      const time = new Date().toLocaleTimeString();
-      row.innerHTML = \`<span class="text-slate-500 text-[9px] font-mono mr-2">[\${time}]</span> <span class="font-mono whitespace-pre-wrap break-all">\${message}</span>\`;
-      
-      consoleOutputEl.appendChild(row);
-      consoleOutputEl.scrollTop = consoleOutputEl.scrollHeight;
-    }
-
-    function switchTab(tabId) {
-      activeTab = tabId;
-      
-      // Update UI Tabs Styles
-      const btnPreview = document.getElementById("btn-preview");
-      const btnTerminal = document.getElementById("btn-terminal");
-      const btnSource = document.getElementById("btn-source");
-      
-      const tabPreview = document.getElementById("tab-preview");
-      const tabTerminal = document.getElementById("tab-terminal");
-      const tabSource = document.getElementById("tab-source");
-
-      if (btnPreview) btnPreview.className = "flex items-center gap-2 text-xs font-bold px-4 py-3 border-b-2 " + (tabId === "preview" ? "border-[#00f3ff] text-white" : "border-transparent text-gray-400 hover:text-white") + " focus:outline-none transition-all cursor-pointer font-mono";
-      if (btnTerminal) btnTerminal.className = "flex items-center gap-2 text-xs font-bold px-4 py-3 border-b-2 " + (tabId === "terminal" ? "border-[#00f3ff] text-white" : "border-transparent text-gray-400 hover:text-white") + " focus:outline-none transition-all cursor-pointer font-mono";
-      if (btnSource) btnSource.className = "flex items-center gap-2 text-xs font-bold px-4 py-3 border-b-2 " + (tabId === "source" ? "border-[#00f3ff] text-white" : "border-transparent text-gray-400 hover:text-white") + " focus:outline-none transition-all cursor-pointer font-mono";
-
-      if (tabPreview) {
-        if (tabId === "preview") tabPreview.classList.remove("hidden");
-        else tabPreview.classList.add("hidden");
-      }
-      if (tabTerminal) {
-        if (tabId === "terminal") tabTerminal.classList.remove("hidden");
-        else tabTerminal.classList.add("hidden");
-      }
-      if (tabSource) {
-        if (tabId === "source") tabSource.classList.remove("hidden");
-        else tabSource.classList.add("hidden");
-      }
-    }
-
-    function showToast(message) {
-      setTimeout(() => {
-      }, 2000);
-    }
-
-    async function copyToClipboard() {
-      try {
-        await navigator.clipboard.writeText(code);
-        showToast("✓ SOURCE CODE COPIED...");
-      } catch(err) {
-        showToast("⚠️ COPY ERROR: " + err);
-      }
-    }
-
-    function clearTerminal() {
-      if (consoleOutputEl) {
-        consoleOutputEl.innerHTML = "";
-        logToTerminal("🗑️ Console output stream cleared.", "sys");
-      }
-    }
-  </script>
-</body>
-</html>`;
-
-  const newWindow = window.open("", "_blank");
-  if (newWindow) {
-    newWindow.document.open();
-    newWindow.document.write(htmlContent);
-    newWindow.document.close();
-  } else {
-      showToast("⚠️ Run Code opened in window was blocked. Please allow popups for this site so Jarvis can render the live workspace preview.");
-  }
-}
-
-function CodeBlock({ code, language }: { code: string; language: string; key?: React.Key }) {
-  const [copied, setCopied] = useState(false);
-  
-  const handleCopy = async () => {
-    try {
-      const ok = await safeCopyToClipboard(code);
-      if (ok) {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }
-    } catch (err) {
-      console.error("Failed to copy text: ", err);
-    }
-  };
-
-  const isRunnable = ["html", "css", "javascript", "js", "python", "py", "json", "svg", "xml", "sql"].includes(language.toLowerCase());
-
-  const cleanLang = language.toLowerCase().trim();
-  let prismLang = "markup"; // default for html/xml/svg
-  if (["javascript", "js"].includes(cleanLang)) {
-    prismLang = "javascript";
-  } else if (["typescript", "ts"].includes(cleanLang)) {
-    prismLang = "typescript";
-  } else if (["css"].includes(cleanLang)) {
-    prismLang = "css";
-  } else if (["json"].includes(cleanLang)) {
-    prismLang = "json";
-  } else if (["python", "py"].includes(cleanLang)) {
-    prismLang = "python";
-  } else if (["bash", "sh", "shell"].includes(cleanLang)) {
-    prismLang = "bash";
-  } else if (["sql"].includes(cleanLang)) {
-    prismLang = "sql";
-  } else if (["html", "xml", "svg"].includes(cleanLang)) {
-    prismLang = "markup";
-  } else if (Prism.languages[cleanLang]) {
-    prismLang = cleanLang;
-  }
-
-  const highlightedCode = useMemo(() => {
-    const grammar = Prism.languages[prismLang] || Prism.languages.markup;
-    try {
-      return Prism.highlight(code, grammar, prismLang);
-    } catch (err) {
-      console.warn("Prism highlight error for language:", language, err);
-      // Native fallback
-      return code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-  }, [code, prismLang, language]);
-  
-  return (
-    <div className="my-2 border border-[#00f3ff]/25 rounded-xl overflow-hidden bg-[#030612]/95 font-mono text-[10.5px] max-w-full text-left">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#070c1e] border-b border-[#00f3ff]/15 select-none font-mono">
-        <span className="text-[9px] text-[#00f3ff]/85 font-black uppercase tracking-wider">
-          {language}
-        </span>
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={handleCopy}
-            className="flex items-center gap-1 text-[9px] text-[#00f3ff]/60 hover:text-[#00f3ff] transition-colors focus:outline-none cursor-pointer font-bold"
-            title="Copy code to clipboard"
-          >
-            {copied ? (
-              <>
-                <Check size={11} className="text-emerald-400 font-extrabold" />
-                <span className="text-emerald-400 font-black">COPIED</span>
-              </>
-            ) : (
-              <>
-                <Copy size={11} />
-                <span>COPY</span>
-              </>
-            )}
-          </button>
-
-          {isRunnable && (
-            <button
-              onClick={() => openCodePreviewInNewTab(code, language)}
-              className="flex items-center gap-1.5 text-[9px] px-2.5 py-0.5 rounded border border-[#00f3ff]/40 bg-[#00f3ff]/10 text-[#00f3ff]/85 hover:text-white hover:bg-[#00f3ff]/20 hover:border-[#00f3ff] transition-all focus:outline-none cursor-pointer font-black tracking-wider uppercase active:scale-95"
-              title="Run or preview code in a full-screen standalone workspace tab"
-            >
-              <span>▶ RUN CODE</span>
-            </button>
-          )}
-        </div>
-      </div>
-      
-      {/* Code Text pre body */}
-      <pre className={`p-3.5 overflow-x-auto text-slate-200 leading-normal font-mono whitespace-pre-wrap break-words text-[11px] max-w-full language-${prismLang}`}>
-        <code className={`language-${prismLang}`} dangerouslySetInnerHTML={{ __html: highlightedCode }} />
-      </pre>
-    </div>
-  );
-}
-
-;
-
-;
-
-const emotionLabels: { [key: string]: { label: string; icon: string; style: string } } = {
-  happy: { label: "Happy", icon: "😊", style: "bg-emerald-950/40 text-emerald-300 border border-emerald-500/40" },
-  angry: { label: "Angry", icon: "😡", style: "bg-rose-950/40 text-rose-300 border border-rose-500/40 animate-pulse" },
-  cry: { label: "Sorrow", icon: "😢", style: "bg-blue-950/40 text-blue-300 border border-blue-500/40" },
-  laughing: { label: "Laughing", icon: "😂", style: "bg-amber-950/40 text-amber-300 border border-amber-500/40" },
-  surprised: { label: "Surprised", icon: "😮", style: "bg-purple-950/40 text-purple-300 border border-purple-500/40" },
-  disturbed: { label: "Disturbed", icon: "🥴", style: "bg-orange-950/40 text-orange-300 border border-orange-500/40" },
-  sleepy: { label: "Sleepy", icon: "😴", style: "bg-indigo-950/40 text-indigo-300 border border-indigo-500/40" },
-  love: { label: "Love", icon: "❤️", style: "bg-pink-950/40 text-pink-300 border border-pink-500/40" },
-  contemplative: { label: "Contemplative", icon: "🤔", style: "bg-purple-950/40 text-purple-300 border border-purple-500/40" },
-  bored: { label: "Bored", icon: "🥱", style: "bg-slate-900/60 text-slate-300 border border-slate-500/40" },
-  skeptical: { label: "Skeptical", icon: "🤨", style: "bg-amber-950/40 text-amber-300 border border-amber-500/40" },
-  normal: { label: "Calibrated", icon: "🤖", style: "bg-cyan-950/40 text-[#00f3ff] border border-[#00f3ff]/40" }
-};
-
-const detectEmotionFromText = (text: string): "normal" | "happy" | "angry" | "cry" | "laughing" | "surprised" | "disturbed" | "sleepy" | "love" | "contemplative" | "bored" | "skeptical" => {
-  if (!text) return "normal";
-
-  // 1. Check for explicit [EMOTION:type] tags first
-  const explicitMatch = text.match(/\[EMOTION:\s*([a-z]+)\]/i);
-  if (explicitMatch && explicitMatch[1]) {
-    const emotionType = explicitMatch[1].toLowerCase();
-    if (["normal", "happy", "angry", "cry", "laughing", "surprised", "disturbed", "sleepy", "love", "contemplative", "bored", "skeptical"].includes(emotionType)) {
-      return emotionType as any;
-    }
-  }
-
-  const lowercase = text.toLowerCase();
-  
-  // 2. Explicit negative angry sentiment (DO NOT match standalone 'hate' because in Bengali/Banglish 'hate' = হাতে / in hand)
-  if (
-    lowercase.includes("😡") ||
-    lowercase.includes("🤬") ||
-    lowercase.includes("😠") ||
-    lowercase.includes("💢") ||
-    lowercase.includes("রাগান্বিত") ||
-    lowercase.includes("ক্ষুব্ধ") ||
-    lowercase.includes("ক্রোধ") ||
-    /\b(furious|enraged|outraged|pissed off|so angry|very angry|i hate you|i hate this)\b/i.test(lowercase)
-  ) {
-    return "angry";
-  }
-  
-  // 3. Sorrow / Crying
-  if (
-    lowercase.includes("😭") ||
-    lowercase.includes("😢") ||
-    lowercase.includes("😿") ||
-    lowercase.includes("💔") ||
-    lowercase.includes("কান্না") ||
-    lowercase.includes("কেঁদে") ||
-    lowercase.includes("মন খারাপ") ||
-    /\b(crying|depressed|unhappy|sadness|grief|sorrow|feeling sad|so sad)\b/i.test(lowercase)
-  ) {
-    return "cry";
-  }
-  
-  // 4. Laughing / Humor
-  if (
-    lowercase.includes("😂") ||
-    lowercase.includes("🤣") ||
-    lowercase.includes("😆") ||
-    lowercase.includes("হা হা") ||
-    lowercase.includes("হাসি") ||
-    /\b(laughing|laughter|hilarious|rofl|lmao|haha|hehe)\b/i.test(lowercase)
-  ) {
-    return "laughing";
-  }
-  
-  // 5. Love / Affection / Devotion
-  if (
-    lowercase.includes("💖") ||
-    lowercase.includes("❤️") ||
-    lowercase.includes("😍") ||
-    lowercase.includes("🥰") ||
-    lowercase.includes("💕") ||
-    lowercase.includes("💓") ||
-    lowercase.includes("ভালোবাসা") ||
-    lowercase.includes("ভালোবাসি") ||
-    lowercase.includes("valobashi") ||
-    lowercase.includes("bhalobashi") ||
-    lowercase.includes("valobasi") ||
-    /\b(love|adore|romance|affection|devoted|devotion|sweetheart)\b/i.test(lowercase)
-  ) {
-    return "love";
-  }
-
-  // 6. Surprised
-  if (
-    lowercase.includes("😮") ||
-    lowercase.includes("😲") ||
-    lowercase.includes("😱") ||
-    lowercase.includes("🤯") ||
-    lowercase.includes("অবাক") ||
-    lowercase.includes("আশ্চর্য") ||
-    /\b(surprised|shocked|amazed|unbelievable|mind-blowing|gasp)\b/i.test(lowercase)
-  ) {
-    return "surprised";
-  }
-
-  // 7. Disturbed / Confused / Nervous
-  if (
-    lowercase.includes("😟") ||
-    lowercase.includes("🥴") ||
-    lowercase.includes("😰") ||
-    lowercase.includes("😨") ||
-    lowercase.includes("বিভ্রান্ত") ||
-    lowercase.includes("বিরক্ত") ||
-    /\b(disturbed|confused|traumatized|anxious|nervous|panicking|upset)\b/i.test(lowercase)
-  ) {
-    return "disturbed";
-  }
-
-  // 8. Sleepy / Exhausted
-  if (
-    lowercase.includes("😴") ||
-    lowercase.includes("💤") ||
-    lowercase.includes("🥱") ||
-    lowercase.includes("ঘুম") ||
-    lowercase.includes("ক্লান্ত") ||
-    /\b(sleepy|exhausted|goodnight|sleep tight|drowsy|tired)\b/i.test(lowercase)
-  ) {
-    return "sleepy";
-  }
-
-  // 9. Happy / Friendly / Warm Devotion
-  if (
-    lowercase.includes("😊") ||
-    lowercase.includes("✨") ||
-    lowercase.includes("🌟") ||
-    lowercase.includes("😄") ||
-    lowercase.includes("😃") ||
-    lowercase.includes("🎉") ||
-    lowercase.includes("খুশি") ||
-    lowercase.includes("আনন্দ") ||
-    lowercase.includes("চমৎকার") ||
-    lowercase.includes("ধন্যবাদ") ||
-    lowercase.includes("creator") ||
-    lowercase.includes("developer") ||
-    lowercase.includes("ready tomake help") ||
-    lowercase.includes("tomar pashe achi") ||
-    /\b(smile|happy|excited|great|awesome|glad|cheerful|delighted|pleased)\b/i.test(lowercase)
-  ) {
-    return "happy";
-  }
-
-  // 10. Contemplative / Thinking
-  if (
-    lowercase.includes("🤔") ||
-    lowercase.includes("🧐") ||
-    lowercase.includes("ভাবছি") ||
-    lowercase.includes("চিন্তা") ||
-    lowercase.includes("বিশ্লেষণ") ||
-    /\b(wonder|ponder|think|wondering|pondering|analyze|considering|consider|meditate|reflect|curious)\b/i.test(lowercase)
-  ) {
-    return "contemplative";
-  }
-
-  // 11. Bored
-  if (
-    lowercase.includes("😑") ||
-    lowercase.includes("বোরিং") ||
-    lowercase.includes("একঘেয়ে") ||
-    /\b(bored|boring|uninterested|tedious|dull|dry)\b/i.test(lowercase) ||
-    lowercase.includes("meh")
-  ) {
-    return "bored";
-  }
-
-  // 12. Skeptical
-  if (
-    lowercase.includes("🤨") ||
-    lowercase.includes("😒") ||
-    lowercase.includes("সন্দেহ") ||
-    /\b(skeptical|doubt|dubious|unlikely|suspicious|suspect)\b/i.test(lowercase) ||
-    lowercase.includes("really?") ||
-    lowercase.includes("are you sure") ||
-    lowercase.includes("is that true")
-  ) {
-    return "skeptical";
-  }
-  
-  return "normal";
-};
-
-
+import { SourcesDrawer } from "./components/modals/SourcesDrawer";
+import { ScheduledTasksView } from "./components/views/ScheduledTasksView";
+import { AdminConsoleView } from "./components/views/AdminConsoleView";
+import { AccessPendingScreen } from "./components/views/AccessPendingScreen";
+import { ExtractedSource, ScheduledTask } from "./types";
+
+import { getLanguageMandatePrompt } from "./utils/languageMandate";
+import { emotionLabels, detectEmotionFromText, EmotionType } from "./utils/emotionDetector";
+import { ChatMessageContent } from "./components/chat/ChatMessageContent";
+import { parseMarkdownToPdfData } from "./utils/pdfDataParser";
+import { formatCurrentMemoryTimestamp, formatMemoryTimestamp } from "./utils/memoryHelpers";
+export { emotionLabels, detectEmotionFromText, parseMarkdownToPdfData };
 
 const SUGGESTION_POOL = [
   { label: "News", icon: "📰", query: "Can you summarize the latest tech news?" },
@@ -3285,14 +325,16 @@ export const GEMINI_MODEL_CONFIG = {
       "gemini-3.7-flash",
       "gemini-3.6-flash",
       "gemini-3.5-flash",
-      "gemini-3-flash-preview"
+      "gemini-3-flash-preview",
+      "gemini-2.5-flash"
     ],
     options: [
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (2026 Flagship Workhorse)" },
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Primary Flagship Workhorse)" },
       { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash (Complex Coding)" },
       { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (Token Efficient)" },
       { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Baseline Flash)" },
-      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview" }
+      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview" },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Stable Fallback)" }
     ]
   },
   "Jarvis Expert": {
@@ -3301,15 +343,15 @@ export const GEMINI_MODEL_CONFIG = {
     default: "gemini-3.1-pro-preview",
     chain: [
       "gemini-3.1-pro-preview",
+      "gemini-2.5-pro",
       "gemini-3.8-flash",
-      "gemini-3.7-flash",
-      "gemini-3.6-flash"
+      "gemini-3.5-flash"
     ],
     options: [
-      { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (Flagship Pro Reasoning)" },
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (2026 Flagship Thinking)" },
-      { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash (Hybrid Reasoning)" },
-      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (Dynamic Thinking)" }
+      { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (Primary Flagship Pro Reasoning)" },
+      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Deep Multimodal Reasoning)" },
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Flagship Thinking)" },
+      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Balanced Reasoning)" }
     ]
   },
 };
@@ -3350,37 +392,9 @@ export const showToast = (message: string) => {
   }
 };
 
-export function formatModelName(modelId: string | undefined): string {
-  if (!modelId) return "Unknown";
-  if (modelId === "backup") return "Backup";
-  if (modelId === "offline-safe-mode" || modelId === "offline" || modelId === "local-simulation") return "Local Fallback";
-  
-  if (modelId === "gemini-3.8-flash") return "3.8 Flash";
-  if (modelId === "gemini-3.7-flash") return "3.7 Flash";
-  if (modelId === "gemini-3.6-flash") return "3.6 Flash";
-  if (modelId === "gemini-3.5-flash") return "3.5 Flash";
-  if (modelId === "gemini-3-flash-preview") return "3 Flash Preview";
-  if (modelId === "gemini-3.5-flash-lite") return "3.5 Flash Lite";
-  if (modelId === "gemini-3.1-flash-lite") return "3.1 Flash Lite";
-  if (modelId === "gemini-2.5-flash-lite") return "2.5 Flash Lite";
-  if (modelId === "gemini-2.5-flash") return "2.5 Flash";
-  if (modelId === "gemini-3.1-pro" || modelId === "gemini-3.1-pro-preview") return "3.1 Pro";
-  if (modelId === "gemini-2.5-pro") return "2.5 Pro";
-  if (modelId === "gemini-3.1-flash-lite-image") return "3.1 Flash Lite Image";
-  if (modelId === "gemini-3.1-flash-image") return "3.1 Flash Image";
-  if (modelId === "gemini-3.1-flash-live-preview") return "3.1 Flash Live";
-  if (modelId === "imagen-3.0-generate-001") return "Imagen 3";
-  if (modelId === "pollinations-flux") return "Flux AI";
-  if (modelId === "gemini-image-core") return "Image Engine";
-
-  const match = modelId.match(/gemini-(\d+\.\d+)-(flash-lite|flash|pro)/);
-  if (match) {
-    const version = match[1];
-    const type = match[2].replace("-", " ").replace(/\b\w/g, l => l.toUpperCase());
-    return `${version} ${type}`;
-  }
-  return modelId;
-}
+import { formatModelName } from "./utils/modelHelpers";
+import { ChatMessageBubble } from "./components/chat/ChatMessageBubble";
+export { formatModelName };
 
 export default function App() {
   // Global HUD Toast Notification state
@@ -3561,20 +575,18 @@ export default function App() {
     granted: boolean;
     loading: boolean;
   }>(() => {
-    try {
-      const saved = null;
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch (_) {}
     return {
-      lat: 22.4744,
-      lng: 88.1132,
-      address: "Uluberia, Howrah, West Bengal, India",
+      lat: 0,
+      lng: 0,
+      address: "",
       granted: false,
       loading: false
     };
   });
+  const userLocationRef = useRef(userLocation);
+  useEffect(() => {
+    userLocationRef.current = userLocation;
+  }, [userLocation]);
 
   const syncGeolocation = async () => {
     if (!navigator.geolocation) {
@@ -3673,17 +685,44 @@ export default function App() {
 
   
   const [pageDirection, setPageDirection] = useState(1);
+  const [menuReturnTarget, setMenuReturnTarget] = useState<"index" | "homepage">("index");
 
-  const navigateMenu = (page: string) => {
+  const navigateMenu = (page: string, returnTarget: "index" | "homepage" = "index") => {
     // If going back to index, slide left. Otherwise slide right.
     if (page === "index") {
       setPageDirection(-1);
     } else {
       setPageDirection(1);
     }
+    setMenuReturnTarget(returnTarget);
     setMenuSubpage(page as any);
   };
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
+  const [sourcesDrawerData, setSourcesDrawerData] = useState<{
+    isOpen: boolean;
+    sources: ExtractedSource[];
+    searchQueries?: string[];
+    timestamp?: string;
+  }>({
+    isOpen: false,
+    sources: [],
+  });
+
+  const handleOpenSourcesDrawer = useCallback(
+    (sources: ExtractedSource[], searchQueries?: string[], timestamp?: string) => {
+      setSourcesDrawerData({
+        isOpen: true,
+        sources,
+        searchQueries,
+        timestamp,
+      });
+    },
+    []
+  );
+
+  const handleCloseSourcesDrawer = useCallback(() => {
+    setSourcesDrawerData((prev) => ({ ...prev, isOpen: false }));
+  }, []);
   const [historyMenuOpenId, setHistoryMenuOpenId] = useState<string | null>(null);
   const [activeMsgMenuId, setActiveMsgMenuId] = useState<string | null>(null);
   const [msgMenuPos, setMsgMenuPos] = useState<{ top?: number; bottom?: number; left: number; placeAbove: boolean } | null>(null);
@@ -3806,6 +845,8 @@ export default function App() {
     | "general"
     | "voice"
     | "storage"
+    | "scheduled-tasks"
+    | "admin-console"
   >("index");
 
   const [buttonAccentColor, setButtonAccentColor] = useState<string>(() => {
@@ -3868,8 +909,19 @@ export default function App() {
 
   // General settings
   const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(() => {
-    return true;
+    try {
+      const saved = localStorage.getItem("jarvis_web_search_enabled");
+      return saved !== null ? JSON.parse(saved) : true;
+    } catch (_) {
+      return true;
+    }
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("jarvis_web_search_enabled", JSON.stringify(webSearchEnabled));
+    } catch (_) {}
+  }, [webSearchEnabled]);
 
   // Google Workspace Session state
   const [workspaceToken, setWorkspaceToken] = useState<string | null>(() => {
@@ -4137,6 +1189,125 @@ export default function App() {
   const [memoriesSearchQuery, setMemoriesSearchQuery] = useState("");
   const [newMemoryInputText, setNewMemoryInputText] = useState("");
 
+  // Dual-Layer Memory: Ephemeral Scheduled Tasks / Timed Memories (User-Scoped)
+  const [scheduledTasks, setScheduledTasks] = useState<ScheduledTask[]>(() => {
+    try {
+      const uid = auth?.currentUser?.uid;
+      if (uid) {
+        const saved = localStorage.getItem(`jarvis_scheduled_tasks_${uid}`);
+        return saved ? JSON.parse(saved) : [];
+      }
+      return [];
+    } catch (_) {
+      return [];
+    }
+  });
+
+  // Sync scheduled tasks to user-scoped localStorage whenever modified
+  useEffect(() => {
+    try {
+      const uid = auth?.currentUser?.uid;
+      if (uid) {
+        localStorage.setItem(`jarvis_scheduled_tasks_${uid}`, JSON.stringify(scheduledTasks));
+      }
+    } catch (_) {}
+  }, [scheduledTasks]);
+
+  // Scheduled Memory TTL Auto-Purge: removes tasks after their expiry threshold has passed
+  useEffect(() => {
+    const purgeExpired = () => {
+      const now = Date.now();
+      setScheduledTasks((prev) => {
+        const active = prev.filter((t) => t.expiresAt > now);
+        if (active.length !== prev.length) {
+          return active;
+        }
+        return prev;
+      });
+    };
+
+    purgeExpired();
+    const interval = setInterval(purgeExpired, 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleAddScheduledTask = useCallback((taskData: Omit<ScheduledTask, "id" | "createdAt" | "status">) => {
+    const newTask: ScheduledTask = {
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      ...taskData,
+      status: "pending",
+      createdAt: Date.now(),
+    };
+    setScheduledTasks((prev) => [newTask, ...prev]);
+    const activeEmail = (auth?.currentUser?.email || auth?.currentUser?.displayName || "user").trim();
+    syncScheduledTaskToCloud(activeEmail, newTask).catch(() => {});
+    showToast(`⏰ Scheduled: ${newTask.title}`);
+  }, []);
+
+  const handleDeleteScheduledTask = useCallback((id: string) => {
+    setScheduledTasks((prev) => prev.filter((t) => t.id !== id));
+    const activeEmail = (auth?.currentUser?.email || auth?.currentUser?.displayName || "user").trim();
+    deleteScheduledTaskFromCloud(activeEmail, id).catch(() => {});
+    showToast("Task removed");
+  }, []);
+
+  const handleToggleScheduledTaskStatus = useCallback((id: string) => {
+    setScheduledTasks((prev) => {
+      const updated = prev.map((t) => {
+        if (t.id === id) {
+          const next = t.status === "completed" ? "pending" : "completed";
+          const updatedTask = { ...t, status: next as "pending" | "completed" };
+          const activeEmail = (auth?.currentUser?.email || auth?.currentUser?.displayName || "user").trim();
+          syncScheduledTaskToCloud(activeEmail, updatedTask).catch(() => {});
+          return updatedTask;
+        }
+        return t;
+      });
+      return updated;
+    });
+  }, []);
+
+  const handleClearExpiredTasks = useCallback(() => {
+    const now = Date.now();
+    setScheduledTasks((prev) => {
+      const remaining = prev.filter((t) => t.expiresAt > now && t.status !== "completed");
+      const removed = prev.filter((t) => t.expiresAt <= now || t.status === "completed");
+      const activeEmail = (auth?.currentUser?.email || auth?.currentUser?.displayName || "user").trim();
+      removed.forEach((task) => {
+        deleteScheduledTaskFromCloud(activeEmail, task.id).catch(() => {});
+      });
+      return remaining;
+    });
+    showToast("Cleared completed & expired tasks");
+  }, []);
+
+  const handleScheduledTaskCreatedFromAI = useCallback((task: ScheduledTask) => {
+    setScheduledTasks((prev) => {
+      const exists = prev.some((t) => t.id === task.id || (t.title.toLowerCase() === task.title.toLowerCase() && Math.abs(t.createdAt - task.createdAt) < 5000));
+      if (exists) return prev;
+      const activeEmail = (auth?.currentUser?.email || auth?.currentUser?.displayName || "user").trim();
+      syncScheduledTaskToCloud(activeEmail, task).catch(() => {});
+      return [task, ...prev];
+    });
+  }, []);
+
+  const handleMemoryCreatedFromAI = useCallback((memText: string) => {
+    if (!memText) return;
+    const now = new Date();
+    setJarvisMemories((prev) => {
+      if (prev.some((u) => u.text.toLowerCase() === memText.toLowerCase())) return prev;
+      return [
+        {
+          id: `mem-${now.getTime()}-${Math.random().toString(36).substring(2, 6)}`,
+          text: memText,
+          createdAt: now.getTime(),
+          timestamp: formatCurrentMemoryTimestamp(now),
+        },
+        ...prev,
+      ];
+    });
+  }, []);
+
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
   const [baseStyleTone, setBaseStyleTone] = useState(() => {
     try {
@@ -4221,13 +1392,23 @@ export default function App() {
       }
     };
   });
-      const [profileHandle, setProfileHandle] = useState(() => { try { return ""; } catch (_) { return ""; } });
-
-
+  const [profileHandle, setProfileHandle] = useState(() => { try { return ""; } catch (_) { return ""; } });
 
   // User details
-  const [username, setUsername] = useState(() => { try { return auth?.currentUser?.displayName || auth?.currentUser?.email || "Guest User"; } catch (_) { return "Guest User"; } });
-  const [tempProfileName, setTempProfileName] = useState(() => { try { return auth?.currentUser?.displayName || auth?.currentUser?.email || "Guest User"; } catch (_) { return "Guest User"; } });
+  const [username, setUsername] = useState(() => { 
+    try { 
+      return auth?.currentUser?.displayName || (auth?.currentUser?.email ? auth.currentUser.email.split("@")[0] : "User"); 
+    } catch (_) { 
+      return "User"; 
+    } 
+  });
+  const [tempProfileName, setTempProfileName] = useState(() => { 
+    try { 
+      return auth?.currentUser?.displayName || (auth?.currentUser?.email ? auth.currentUser.email.split("@")[0] : "User"); 
+    } catch (_) { 
+      return "User"; 
+    } 
+  });
     
   const [jarvisTone, setJarvisTone] = useState(() => "Caring & Support");
 
@@ -4238,10 +1419,88 @@ export default function App() {
   const [dateOfBirth, setDateOfBirth] = useState(() => "");
   const [backupEnabled, setBackupEnabled] = useState<boolean>(() => false);
 
-  // Single API Key (Firestore persistent with instant local hydration)
+  // User Access Authorization & Whitelist Gate (Default false until verified to avoid screen flashing)
+  const [isAuthorizedUser, setIsAuthorizedUser] = useState<boolean>(false);
+  const [authCheckComplete, setAuthCheckComplete] = useState<boolean>(false);
+  const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(false);
+
+  // Re-verify authorization status whenever googleUser or gmail changes
+  useEffect(() => {
+    let isCancelled = false;
+
+    const verifyAccess = async () => {
+      const email = (googleUser?.email || gmail || "").trim().toLowerCase();
+
+      // If not logged in, pass through to let login screen display
+      if (!isLoggedIn || !email) {
+        if (!isCancelled) {
+          setIsAuthorizedUser(false);
+          setIsMasterAdmin(false);
+          setAuthCheckComplete(true);
+        }
+        return;
+      }
+
+      // Check if Master Operator
+      const isAdmin = isUserAdmin(email);
+      if (isAdmin) {
+        if (!isCancelled) {
+          setIsMasterAdmin(true);
+          setIsAuthorizedUser(true);
+          setAuthCheckComplete(true);
+          if (!username || username === "Guest User" || username === "Guest" || username === "User") {
+            setUsername("Mohit Khan");
+            setTempProfileName("Mohit Khan");
+            setAvatarInitials("MK");
+          }
+        }
+        return;
+      }
+
+      // Query authorization from Firestore
+      try {
+        const authStatus = await checkUserAuthorization(email);
+        if (!isCancelled) {
+          setIsMasterAdmin(false);
+          setIsAuthorizedUser(authStatus.isAuthorized);
+          setAuthCheckComplete(true);
+          
+          // If authorized user has a name in the whitelist or request record, preserve it
+          if (authStatus.name && authStatus.name.trim() && (!username || username === "Guest User" || username === "Guest" || username === "User" || username === email)) {
+            const resolvedName = authStatus.name.trim();
+            setUsername(resolvedName);
+            setTempProfileName(resolvedName);
+            const inits = resolvedName.split(" ").filter(Boolean).map((n: string) => n.charAt(0)).join("").toUpperCase();
+            setAvatarInitials(inits.slice(0, 2) || "U");
+            updateAuthDisplayName(resolvedName).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.warn("Authorization verification fallback:", err);
+        if (!isCancelled) {
+          setIsAuthorizedUser(false);
+          setAuthCheckComplete(true);
+        }
+      }
+    };
+
+    if (isAuthReady) {
+      verifyAccess();
+    }
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [isLoggedIn, isAuthReady, googleUser?.email, gmail]);
+
+  // Single API Key (Firestore persistent with instant local hydration, user-scoped)
   const [geminiKey, setGeminiKey] = useState<string>(() => {
     try {
-      return localStorage.getItem("jarvis_gemini_key") || "";
+      const uid = auth?.currentUser?.uid;
+      if (uid) {
+        return localStorage.getItem(`jarvis_gemini_key_${uid}`) || "";
+      }
+      return "";
     } catch (_) {
       return "";
     }
@@ -4250,6 +1509,31 @@ export default function App() {
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<{ success: boolean; message: string; latencyMs?: number } | null>(null);
   const [aiPlanMode, setAiPlanMode] = useState<"Paid" | "Free">("Paid");
+  const [hasServerSavedKey, setHasServerSavedKey] = useState<boolean>(false);
+
+  useEffect(() => {
+    let isCancelled = false;
+    const checkServerKey = async () => {
+      if (!auth.currentUser) {
+        setHasServerSavedKey(false);
+        return;
+      }
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        const res = await fetch("/api/user-secret/gemini-key-status", {
+          headers: { "Authorization": `Bearer ${idToken}` }
+        });
+        if (res.ok && !isCancelled) {
+          const data = await res.json();
+          setHasServerSavedKey(!!data.hasSavedKey);
+        }
+      } catch (_) {}
+    };
+    checkServerKey();
+    return () => {
+      isCancelled = true;
+    };
+  }, [isLoggedIn, isAuthReady, googleUser?.uid]);
 
   // Advanced Analytics & Live Telemetry State (Purely Firestore persistent)
   const [totalRequests, setTotalRequests] = useState<number>(0);
@@ -4465,7 +1749,10 @@ export default function App() {
       customInstructions: customInstructions,
       nicknameMemory: nicknameMemory,
       occupationMemory: occupationMemory,
-      moreAboutUser: moreAboutUser
+      moreAboutUser: moreAboutUser,
+      jarvisMemories: jarvisMemoriesRef.current || jarvisMemories,
+      isReferenceMemories: isReferenceMemoriesRef.current ?? isReferenceMemories,
+      location: userLocationRef.current || userLocation,
     });
   };
 
@@ -4501,13 +1788,15 @@ export default function App() {
 
           setJarvisMemories(prev => {
             let updated = [...prev];
+            const now = new Date();
             memoriesToSave.forEach(m => {
               if (!updated.some(u => u.text.toLowerCase() === m.toLowerCase())) {
                 updated = [
                   {
-                    id: `mem-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                    id: `mem-${now.getTime()}-${Math.random().toString(36).substring(2, 6)}`,
                     text: m,
-                    timestamp: new Date().toLocaleDateString()
+                    createdAt: now.getTime(),
+                    timestamp: formatCurrentMemoryTimestamp(now)
                   },
                   ...updated
                 ];
@@ -4604,7 +1893,7 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>(getInitialWelcomeMessage());
 
   const renderedMessages = useMemo(() => {
-    const listToRender = messages.filter(m => m && m.text && !m.id?.startsWith("sys-voice-error"));
+    const listToRender = messages.filter(m => m && (m.text || m.attachment || m.generationStatus === "generating") && !m.id?.startsWith("sys-voice-error"));
     const uniqueList: Message[] = [];
     const seenIds = new Set<string>();
     for (const m of listToRender) {
@@ -4618,10 +1907,60 @@ export default function App() {
     return uniqueList;
   }, [messages]);
 
-
+  const pdfUrlByMessageId = useMemo(() => {
+    const map: Record<string, string | null> = {};
+    let currentLastPdf: string | null = null;
+    for (const msg of renderedMessages) {
+      if (msg.attachmentType === 'application/pdf' || msg.attachment?.startsWith('data:application/pdf')) {
+        currentLastPdf = msg.attachment;
+      }
+      map[msg.id] = currentLastPdf;
+    }
+    return map;
+  }, [renderedMessages]);
 
   // Track message IDs that have finished typing animation so we don't repeat them
   const [completedTypingMessageIds, setCompletedTypingMessageIds] = useState<Record<string, boolean>>({});
+
+  const handleCompleteTyping = useCallback((id: string) => {
+    setCompletedTypingMessageIds(prev => prev[id] ? prev : ({ ...prev, [id]: true }));
+  }, []);
+
+  const handleToggleMsgMenu = useCallback((id: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (activeMsgMenuId === id) {
+      setActiveMsgMenuId(null);
+      setMsgMenuPos(null);
+    } else {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const placeAbove = rect.top > 250;
+      const leftPos = Math.max(12, Math.min(rect.left - 130, window.innerWidth - 228));
+      if (placeAbove) {
+        setMsgMenuPos({
+          bottom: window.innerHeight - rect.top + 6,
+          left: leftPos,
+          placeAbove: true,
+        });
+      } else {
+        setMsgMenuPos({
+          top: rect.bottom + 6,
+          left: leftPos,
+          placeAbove: false,
+        });
+      }
+      setActiveMsgMenuId(id);
+    }
+  }, [activeMsgMenuId]);
+
+  const handleCloseMsgMenu = useCallback(() => {
+    setActiveMsgMenuId(null);
+    setMsgMenuPos(null);
+  }, []);
+
+  const handleImageClick = useCallback((attachmentUrl: string) => {
+    setLightboxImageUrl(attachmentUrl);
+    setLightboxZoom(1);
+  }, []);
   const prevMessagesRef = useRef<Message[]>([]);
 
   useEffect(() => {
@@ -4680,8 +2019,8 @@ export default function App() {
     }
   }, [username]);
   const [, setSuggestionPills] = useState(() => getRandomSuggestions(3));
-  const [faceStatus, setFaceStatus] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
-  const faceStatusRef = useRef<"idle" | "listening" | "thinking" | "speaking">("idle");
+  const [faceStatus, setFaceStatus] = useState<"idle" | "listening" | "thinking" | "speaking" | "sleeping" | "processing" | "off">("idle");
+  const faceStatusRef = useRef<"idle" | "listening" | "thinking" | "speaking" | "sleeping" | "processing" | "off">("idle");
   useEffect(() => {
     faceStatusRef.current = faceStatus;
   }, [faceStatus]);
@@ -4739,11 +2078,11 @@ export default function App() {
 
 ;
 
-  const copyMessageText = (msgId: string, text: string) => {
+  const copyMessageText = useCallback((msgId: string, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedMsgId(msgId);
     setTimeout(() => setCopiedMsgId(null), 2000);
-  };
+  }, []);
 
 ;
 
@@ -4801,6 +2140,13 @@ export default function App() {
       throw lastErr;
     };
 
+    if (!auth.currentUser) {
+      setIsLoggedIn(false);
+      setIsAuthorizedUser(false);
+      throw new Error("UNAUTHENTICATED: User is not logged in. Please sign in to continue.");
+    }
+    const idToken = await auth.currentUser.getIdToken();
+
     let selected_model_id = null;
     let fallbackModelIds: string[] = [];
     if (bodyData.mode) {
@@ -4812,13 +2158,13 @@ export default function App() {
        fallbackModelIds = resolution.fallbackModelIds;
     }
 
-    const userEmailVal = auth.currentUser?.email || (typeof gmail === "string" ? gmail : "") || "mk8648883244@gmail.com";
-    const rawProfileName = usernameRef.current || username || "Mohit Khan";
-    const cleanProfileName = (!rawProfileName || rawProfileName.trim() === "" || rawProfileName === "User" || rawProfileName === "Guest" || rawProfileName === "Guest User") ? "Mohit Khan" : rawProfileName;
+    const userEmailVal = auth.currentUser?.email || (typeof gmail === "string" ? gmail : "");
+    const rawProfileName = usernameRef.current || username || "User";
+    const cleanProfileName = (!rawProfileName || rawProfileName.trim() === "" || rawProfileName === "User" || rawProfileName === "Guest" || rawProfileName === "Guest User") ? (auth.currentUser?.displayName || "User") : rawProfileName;
 
     const baseUserMetadata = {
       userEmail: userEmailVal,
-      uid: auth.currentUser?.uid || "operator",
+      uid: auth.currentUser?.uid || "",
       activeProfileName: cleanProfileName,
       jarvisTone: jarvisToneRef.current || jarvisTone,
       jarvisBehaviorRules: jarvisBehaviorRulesRef.current,
@@ -4840,9 +2186,32 @@ export default function App() {
 
     const startTime = Date.now();
     try {
+      // Send workspace tokens strictly via Authorization-style HTTP headers, never inside JSON request bodies
+      const requestHeaders: Record<string, string> = {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${idToken}`
+      };
+
+      if ((payload as any).driveToken || (payload as any).workspaceToken) {
+        const dToken = (payload as any).driveToken || (payload as any).workspaceToken;
+        if (dToken) {
+          requestHeaders["X-Google-Drive-Token"] = `Bearer ${dToken}`;
+        }
+        delete (payload as any).driveToken;
+        delete (payload as any).workspaceToken;
+      }
+      if ((payload as any).gmailToken) {
+        requestHeaders["X-Google-Gmail-Token"] = `Bearer ${(payload as any).gmailToken}`;
+        delete (payload as any).gmailToken;
+      }
+      if ((payload as any).calendarToken) {
+        requestHeaders["X-Google-Calendar-Token"] = `Bearer ${(payload as any).calendarToken}`;
+        delete (payload as any).calendarToken;
+      }
+
       const response = await fetchWithRetry(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: requestHeaders,
         body: JSON.stringify(payload)
       });
 
@@ -4883,9 +2252,13 @@ export default function App() {
     setActiveRequests((prev) => prev + 1);
     const startTime = Date.now();
     try {
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : "";
       const response = await fetch("/api/analyze-token", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { 
+          "Content-Type": "application/json",
+          ...(idToken ? { "Authorization": `Bearer ${idToken}` } : {})
+        },
         body: JSON.stringify({ user_api_key: targetKey }),
       });
       const elapsed = Date.now() - startTime;
@@ -5447,7 +2820,8 @@ export default function App() {
     const finalType = isImage ? "image/jpeg" : fileType;
     const id = Date.now().toString() + "-" + Math.random().toString(36).substring(2, 7);
 
-    const activeToken = workspaceToken || (typeof window !== "undefined" ? (sessionStorage.getItem("jarvis_drive_token") || localStorage.getItem("jarvis_drive_token")) : null);
+    const currentUid = auth?.currentUser?.uid;
+    const activeToken = workspaceToken || (currentUid ? getDriveToken(currentUid) : null);
     if (activeToken && !workspaceToken) {
       setWorkspaceToken(activeToken);
     }
@@ -5836,7 +3210,69 @@ export default function App() {
 
     nicknameMemory, occupationMemory, moreAboutUser, jarvisToneRef, editRequestId, executeLocalCommand, clearAttachment, activeChatTag, setActiveChatTag, setJarvisMemories,
     expertThinkingLevel,
+    scheduledTasks,
+    setScheduledTasks,
+    onScheduledTaskCreated: handleScheduledTaskCreatedFromAI,
+    onMemoryCreated: handleMemoryCreatedFromAI,
+    workspaceToken,
   });
+
+  const handleLiveTranscriptsCompleted = useCallback((transcripts: Message[]) => {
+    if (!transcripts || transcripts.length === 0) return;
+    
+    const currentActiveId = activeSessionIdRef.current || activeSessionId;
+    if (currentActiveId) {
+      setMessages(prev => [...prev, ...transcripts]);
+      updateAndSyncChatHistory(prev => {
+        return (prev || []).map(item => {
+          if (item.id === currentActiveId) {
+            const existingMsgs = item.messages || [];
+            return {
+              ...item,
+              messages: [...existingMsgs, ...transcripts],
+              timestamp: Date.now(),
+              actualTs: Date.now()
+            };
+          }
+          return item;
+        });
+      });
+      const currentItem = chatHistoryItems.find(item => item.id === currentActiveId);
+      if (!currentItem || isPlaceholderTitle(currentItem.text)) {
+        const firstUserMsg = transcripts.find(m => m.sender === "user")?.text || "";
+        const firstAssistantMsg = transcripts.find(m => m.sender === "jarvis" && m.text)?.text || "";
+        if (firstUserMsg.trim()) {
+          generateAiTitleForSession(currentActiveId, firstUserMsg, firstAssistantMsg);
+        }
+      }
+    } else {
+      const newId = `s-${Date.now()}`;
+      activeSessionIdRef.current = newId;
+      setActiveSessionId(newId);
+      setMessages(transcripts);
+      const firstUserMsg = transcripts.find(m => m.sender === "user")?.text || "";
+      const firstAssistantMsg = transcripts.find(m => m.sender === "jarvis" && m.text)?.text || "";
+      const defaultTitle = firstUserMsg.trim() ? (firstUserMsg.slice(0, 30) + (firstUserMsg.length > 30 ? "..." : "")) : "Live Voice Session";
+      
+      updateAndSyncChatHistory(prev => {
+        const filtered = (prev || []).filter(item => item.id !== newId);
+        return [{ id: newId, text: defaultTitle, messages: transcripts, timestamp: Date.now(), actualTs: Date.now() }, ...(filtered || [])];
+      });
+      
+      if (firstUserMsg.trim()) {
+        generateAiTitleForSession(newId, firstUserMsg, firstAssistantMsg);
+      }
+    }
+
+    setTimeout(() => {
+      if (chatContainerRef.current) {
+        chatContainerRef.current.scrollTo({
+          top: chatContainerRef.current.scrollHeight,
+          behavior: "smooth"
+        });
+      }
+    }, 100);
+  }, [activeSessionId, chatHistoryItems, isPlaceholderTitle, generateAiTitleForSession, updateAndSyncChatHistory, setActiveSessionId, setMessages]);
 
   const {
     isLiveSearchEnabled,
@@ -5865,6 +3301,8 @@ export default function App() {
     voiceTranscript,
     
     liveCaption,
+    liveActiveModel,
+    isLiveFallbackActive,
     persistentAudioContextRef,
     googleVoiceNameRef,
     voiceLanguageRef,
@@ -5888,8 +3326,13 @@ export default function App() {
     setIsChatMicRecording, showLiveCaption, activeChatMode,
     baseStyleTone, customInstructions, nicknameMemory, occupationMemory, moreAboutUser, jarvisToneRef,
     jarvisTone, auth, gmail, usernameRef, username, getJarvisSystemPrompt, getLanguageMandatePrompt,
+    userLocation,
+    syncGeolocation,
     isReferenceMemoriesRef, jarvisMemoriesRef, processAndStripBehaviorUpdates, lastExtractedMemoryRef,
-    detectEmotionFromText, executeLocalCommand
+    detectEmotionFromText, executeLocalCommand, onLiveTranscriptsCompleted: handleLiveTranscriptsCompleted,
+    scheduledTasks,
+    onScheduledTaskCreated: handleScheduledTaskCreatedFromAI,
+    onMemoryCreated: handleMemoryCreatedFromAI,
   });
 
 ;
@@ -6050,10 +3493,11 @@ export default function App() {
     // Pre-fill local storage settings if present before cloud fetch completes
     const restoreUserSettingsFromCloud = async (isInitialLaunchLoad = false) => {
       const uid = auth?.currentUser?.uid || 'guest';
+      const safeGet = (key: string) => {
+        try { return localStorage.getItem(key); } catch (_) { return null; }
+      };
+
       try {
-        const safeGet = (key: string) => {
-          try { return localStorage.getItem(key); } catch (_) { return null; }
-        };
         const localUsername = safeGet(`jarvis_username_${uid}`) || safeGet("jarvis_username");
         if (localUsername && !username) setUsername(localUsername);
         
@@ -6093,12 +3537,26 @@ export default function App() {
 
         }
 
-        const finalDisplayName = cloudProfile.profile?.name || auth.currentUser?.displayName || auth.currentUser?.email || "Guest User";
+        let rawName = (cloudProfile.profile?.name || auth.currentUser?.displayName || "").trim();
+        let finalDisplayName = rawName;
+        if (!finalDisplayName || finalDisplayName === "Guest User" || finalDisplayName === "Guest" || finalDisplayName === "User") {
+          if (auth.currentUser?.displayName && auth.currentUser.displayName !== "Guest User" && auth.currentUser.displayName !== "Guest") {
+            finalDisplayName = auth.currentUser.displayName;
+          } else if (auth.currentUser?.email) {
+            finalDisplayName = auth.currentUser.email.split("@")[0];
+          } else {
+            finalDisplayName = "User";
+          }
+        }
         setUsername(finalDisplayName);
         setTempProfileName(finalDisplayName);
+        if (finalDisplayName && finalDisplayName !== "User") {
+          const inits = finalDisplayName.split(" ").filter(Boolean).map((n: string) => n.charAt(0)).join("").toUpperCase();
+          setAvatarInitials(inits.slice(0, 2) || "U");
+        }
 
 
-                if (cloudProfile.jarvisTone) setJarvisTone(cloudProfile.jarvisTone);
+        if (cloudProfile.jarvisTone) setJarvisTone(cloudProfile.jarvisTone);
         if (cloudProfile.selectedVoiceName) setSelectedVoiceName(cloudProfile.selectedVoiceName);
         if (cloudProfile.googleVoiceName) setGoogleVoiceName(cloudProfile.googleVoiceName);
         if (cloudProfile.voiceRate) setVoiceRate(Number(cloudProfile.voiceRate));
@@ -6110,23 +3568,47 @@ export default function App() {
         if (cloudProfile.avatarImage) setAvatarImage(cloudProfile.avatarImage);
         setBackupEnabled(true);
 
-        if (cloudProfile.geminiKey && typeof cloudProfile.geminiKey === "string" && cloudProfile.geminiKey.trim().length > 0) {
-          const restoredKey = cloudProfile.geminiKey.trim();
-          setGeminiKey(restoredKey);
-          geminiKeyRef.current = restoredKey;
-          try { localStorage.setItem("jarvis_gemini_key", restoredKey); } catch (_) {}
-          console.log("[JARVIS Cloud] Successfully restored Gemini API Key from Google Cloud Firestore.");
-        } else if (cloudProfile.geminiKeyPoolStr) {
-          try {
-            const parsed = JSON.parse(cloudProfile.geminiKeyPoolStr);
-            if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === "string" && parsed[0].trim()) {
-              const restoredKey = parsed[0].trim();
-              setGeminiKey(restoredKey);
-              geminiKeyRef.current = restoredKey;
-              try { localStorage.setItem("jarvis_gemini_key", restoredKey); } catch (_) {}
+        // Security: API keys are encrypted at rest on server in user_secrets/{uid}.
+        // Never restore plaintext keys from legacy users/{uid} document.
+        if (cloudProfile.geminiKey && typeof cloudProfile.geminiKey === "string" && cloudProfile.geminiKey.trim()) {
+          const legacyKey = cloudProfile.geminiKey.trim();
+          auth.currentUser?.getIdToken().then((idToken) => {
+            if (idToken) {
+              fetch("/api/user-secret/gemini-key", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": `Bearer ${idToken}` },
+                body: JSON.stringify({ geminiKey: legacyKey })
+              }).then(() => setHasServerSavedKey(true)).catch(() => {});
             }
-          } catch (_) {}
+          }).catch(() => {});
         }
+
+        // Hydrate from user-scoped local storage if present
+        const userKey = safeGet(`jarvis_gemini_key_${uid}`) || "";
+        setGeminiKey(userKey);
+        geminiKeyRef.current = userKey;
+
+        // Recover Scheduled Tasks (User-Scoped from Cloud or Local)
+        try {
+          const cloudTasks = await recoverAllScheduledTasksFromCloud();
+          if (cloudTasks && cloudTasks.length > 0) {
+            setScheduledTasks(cloudTasks);
+            try {
+              localStorage.setItem(`jarvis_scheduled_tasks_${uid}`, JSON.stringify(cloudTasks));
+            } catch (_) {}
+          } else {
+            const savedTasks = safeGet(`jarvis_scheduled_tasks_${uid}`);
+            if (savedTasks) {
+              try {
+                setScheduledTasks(JSON.parse(savedTasks));
+              } catch (_) {
+                setScheduledTasks([]);
+              }
+            } else {
+              setScheduledTasks([]);
+            }
+          }
+        } catch (_) {}
 
         if (cloudProfile.totalRequests !== undefined) setTotalRequests(Number(cloudProfile.totalRequests));
         if (cloudProfile.successRequests !== undefined) setSuccessRequests(Number(cloudProfile.successRequests));
@@ -6160,56 +3642,48 @@ export default function App() {
           setBaseStyleTone(cloudProfile.baseStyleTone as any);
           try {
             localStorage.setItem(`jarvis_base_style_tone_${uid}`, cloudProfile.baseStyleTone);
-            localStorage.setItem("jarvis_base_style_tone", cloudProfile.baseStyleTone);
           } catch (_) {}
         }
         if (cloudProfile.isFastAnswers !== undefined) {
           setIsFastAnswers(Boolean(cloudProfile.isFastAnswers));
           try {
             localStorage.setItem(`jarvis_fast_answers_${uid}`, String(cloudProfile.isFastAnswers));
-            localStorage.setItem("jarvis_fast_answers", String(cloudProfile.isFastAnswers));
           } catch (_) {}
         }
         if (cloudProfile.customInstructions !== undefined) {
           setCustomInstructions(cloudProfile.customInstructions);
           try {
             localStorage.setItem(`jarvis_custom_instructions_${uid}`, cloudProfile.customInstructions);
-            localStorage.setItem("jarvis_custom_instructions", cloudProfile.customInstructions);
           } catch (_) {}
         }
         if (cloudProfile.isReferenceMemories !== undefined) {
           setIsReferenceMemories(Boolean(cloudProfile.isReferenceMemories));
           try {
             localStorage.setItem(`jarvis_ref_memories_${uid}`, String(cloudProfile.isReferenceMemories));
-            localStorage.setItem("jarvis_ref_memories", String(cloudProfile.isReferenceMemories));
           } catch (_) {}
         }
         if (cloudProfile.isReferenceHistory !== undefined) {
           setIsReferenceHistory(Boolean(cloudProfile.isReferenceHistory));
           try {
             localStorage.setItem(`jarvis_ref_history_${uid}`, String(cloudProfile.isReferenceHistory));
-            localStorage.setItem("jarvis_ref_history", String(cloudProfile.isReferenceHistory));
           } catch (_) {}
         }
         if (cloudProfile.nicknameMemory !== undefined) {
           setNicknameMemory(cloudProfile.nicknameMemory);
           try {
             localStorage.setItem(`jarvis_nickname_memory_${uid}`, cloudProfile.nicknameMemory);
-            localStorage.setItem("jarvis_nickname_memory", cloudProfile.nicknameMemory);
           } catch (_) {}
         }
         if (cloudProfile.occupationMemory !== undefined) {
           setOccupationMemory(cloudProfile.occupationMemory);
           try {
             localStorage.setItem(`jarvis_occupation_memory_${uid}`, cloudProfile.occupationMemory);
-            localStorage.setItem("jarvis_occupation_memory", cloudProfile.occupationMemory);
           } catch (_) {}
         }
         if (cloudProfile.moreAboutUser !== undefined) {
           setMoreAboutUser(cloudProfile.moreAboutUser);
           try {
             localStorage.setItem(`jarvis_more_about_user_${uid}`, cloudProfile.moreAboutUser);
-            localStorage.setItem("jarvis_more_about_user", cloudProfile.moreAboutUser);
           } catch (_) {}
         }
         
@@ -6385,25 +3859,25 @@ export default function App() {
 
           if (user.email) {
             setGmail(user.email);
-
             restoreUserSettingsFromCloud(true);
           }
-          const initialName = user.displayName || user.email || "Guest User";
+          let initialName = (user.displayName || "").trim();
+          if (!initialName && user.email) {
+            initialName = user.email.split("@")[0];
+          }
+          if (!initialName) initialName = "User";
           setUsername(initialName);
+          setTempProfileName(initialName);
           const initials = initialName.split(" ").filter(Boolean).map((n: string) => n.charAt(0)).join("").toUpperCase();
           setAvatarInitials(initials.slice(0, 2) || "U");
           if (user.photoURL) {
             setAvatarImage(user.photoURL);
-
           }
           setIsLoggedIn(true);
           setIsAuthReady(true);
-
-          /* setIsWorkspaceAuthChecked */;
         },
         () => {
           clearTimeout(failsafeTimer);
-          /* setIsWorkspaceAuthChecked */;
           setIsAuthReady(true);
           restoreUserSettingsFromCloud(true);
         }
@@ -6469,27 +3943,28 @@ export default function App() {
       const res = await googleSignIn();
       if (res) {
         setGoogleUser(res.user);
-        setWorkspaceToken(res.accessToken);
-        setAccessToken(res.accessToken);
+        // User opts in to Workspace from Connectors & Tools settings separately
+        const uid = res.user.uid || 'guest';
+        const existingToken = getDriveToken(uid);
+        setWorkspaceToken(existingToken);
+        setAccessToken(existingToken);
 
         if (res.user.email) {
           setGmail(res.user.email);
-
         }
-        const nameToUse = res.user.displayName || res.user.email || "Guest User";
+        let nameToUse = (res.user.displayName || (res.user.email ? res.user.email.split("@")[0] : "User")).trim();
+        if (!nameToUse) nameToUse = "User";
         setUsername(nameToUse);
+        setTempProfileName(nameToUse);
         const initials = nameToUse.split(" ").filter(Boolean).map((n: string) => n.charAt(0)).join("").toUpperCase();
         setAvatarInitials(initials.slice(0, 2) || "U");
 
         if (res.user.photoURL) {
           setAvatarImage(res.user.photoURL);
-
         }
         setIsLoggedIn(true);
 
-        
         // Wait for full profile restoration from cloud before syncing basic profile
-        // This prevents overwriting the cloud profile with an empty cache state!
         if (res.user.email) {
           await restoreUserSettingsFromCloud();
         }
@@ -6584,6 +4059,8 @@ export default function App() {
       let user;
       if (isSignUpMode) {
         user = await emailSignUpClick(authEmail.trim(), passwordInput, signUpDisplayName.trim());
+        // Submit access request to Firestore for review
+        submitAccessRequest(authEmail.trim(), signUpDisplayName.trim(), "Registered via email/password form").catch(() => {});
       } else {
         user = await emailSignInClick(authEmail.trim(), passwordInput);
       }
@@ -6593,26 +4070,24 @@ export default function App() {
         setWorkspaceToken(null); // No workspace token for email/password auth
         setAccessToken(null);
 
-
         if (user.email) {
           setGmail(user.email);
-
         }
 
-        const nameToUse = isSignUpMode ? signUpDisplayName.trim() : (user.displayName || user.email || "Guest");
+        let nameToUse = isSignUpMode 
+          ? signUpDisplayName.trim() 
+          : (user.displayName || (user.email ? user.email.split("@")[0] : "User"));
+        if (!nameToUse) nameToUse = "User";
         setUsername(nameToUse);
+        setTempProfileName(nameToUse);
 
         const initials = nameToUse.split(" ").filter(Boolean).map((n: string) => n.charAt(0)).join("").toUpperCase();
         setAvatarInitials(initials.slice(0, 2) || "U");
 
-
         setIsLoggedIn(true);
-        if (isSignUpMode) {
-          setShowWelcomeOnboarding(true);
-        }
+        setShowWelcomeOnboarding(false);
 
         // Wait for full profile restoration from cloud before syncing basic profile
-        // This prevents overwriting the cloud profile with an empty cache state!
         if (user.email) {
           await restoreUserSettingsFromCloud();
         }
@@ -6660,42 +4135,75 @@ export default function App() {
     setWorkspaceToken(null);
     setAccessToken(null);
     setGoogleUser(null);
-    setUsername("Guest");
+    setUsername("User");
+    setTempProfileName("User");
     setGmail("");
-    setAvatarInitials("G");
+    setAvatarInitials("U");
     setAvatarImage(null);
     
     // Actually sign out of Firebase
     try {
-       
       await logout();
     } catch(err) {}
     
     // Completely wipe chat history runtime state so next user gets empty slate until they load theirs
-    // Run this AFTER logout so the useEffect that saves to local storage writes to 'guest' and not the user's uid.
     setMessages(getInitialWelcomeMessage());
     setChatHistoryItems([]);
     setActiveSessionId(null);
-
-    setWorkspaceToken(null);
-    setAccessToken(null);
-    setGoogleUser(null);
-    setUsername("Guest");
-    setGmail("");
-    setAvatarInitials("G");
-    setAvatarImage(null);
-    setMessages(getInitialWelcomeMessage());
-    setChatHistoryItems([]);
     
-    // Clear runtime configuration state
+    // Clear runtime configuration & memory states
     setAiPlanMode("Free");
     setGeminiKey("");
+    geminiKeyRef.current = "";
+    setHasServerSavedKey(false);
+    setScheduledTasks([]);
     setJarvisMemories([]);
+    setJarvisBehaviorRules([]);
+    setVoiceMessages([]);
     setNicknameMemory("");
     setOccupationMemory("");
     setMoreAboutUser("");
+    setCustomInstructions("");
     setSignUpDisplayName("");
-    setActiveSessionId(null);
+    setIsAuthorizedUser(false);
+    setIsMasterAdmin(false);
+    setAuthCheckComplete(false);
+    setShowWelcomeOnboarding(false);
+
+    try {
+      const uid = auth?.currentUser?.uid;
+      const keysToRemove = [
+        "jarvis_gemini_key",
+        "jarvis_scheduled_tasks",
+        "jarvis_nickname_memory",
+        "jarvis_occupation_memory",
+        "jarvis_more_about_user",
+        "jarvis_custom_instructions",
+        "jarvis_base_style_tone",
+        "jarvis_fast_answers",
+        "jarvis_ref_memories",
+        "jarvis_ref_history",
+      ];
+      if (uid) {
+        keysToRemove.push(
+          `jarvis_gemini_key_${uid}`,
+          `jarvis_scheduled_tasks_${uid}`,
+          `jarvis_nickname_memory_${uid}`,
+          `jarvis_occupation_memory_${uid}`,
+          `jarvis_more_about_user_${uid}`,
+          `jarvis_custom_instructions_${uid}`,
+          `jarvis_base_style_tone_${uid}`,
+          `jarvis_fast_answers_${uid}`,
+          `jarvis_ref_memories_${uid}`,
+          `jarvis_ref_history_${uid}`,
+          `jarvis_username_${uid}`
+        );
+      }
+      keysToRemove.forEach((k) => {
+        try { localStorage.removeItem(k); } catch (_) {}
+      });
+      clearAllWorkspaceTokens(uid);
+    } catch (_) {}
 
     try {
       await googleLogout();
@@ -6797,7 +4305,7 @@ export default function App() {
   }, []);
 
   return (
-    <div id="app-root-shell" style={{ background: "var(--bg-gradient)", color: "var(--text-main)" }} className={`min-h-screen flex flex-col font-serif relative overflow-x-hidden antialiased selection:bg-cyan-500/30 selection:text-[#00f3ff] theme-${appTheme} transition-all duration-1000 ease-in-out`}>
+    <div id="app-root-shell" style={{ background: "var(--bg-gradient)", color: "var(--text-main)" }} className={`safe-h-screen h-[100dvh] min-h-[100dvh] max-h-[100dvh] w-full flex flex-col font-serif relative overflow-hidden antialiased selection:bg-cyan-500/30 selection:text-[#00f3ff] theme-${appTheme} transition-all duration-1000 ease-in-out`}>
       
       {/* Background canvas wrapper without ambient glowing blobs */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden z-0 select-none opacity-0" />
@@ -6818,65 +4326,67 @@ export default function App() {
         username={username}
       />
 
-      {/* --- WELCOME & PROFILE SETUP ONBOARDING MODAL (FOR NEW USERS) --- */}
-      <OnboardingModal
-        showWelcomeOnboarding={showWelcomeOnboarding}
-        setShowWelcomeOnboarding={setShowWelcomeOnboarding}
-        username={username}
-        gmail={gmail}
-        avatarImage={avatarImage}
-        avatarInitials={avatarInitials}
-        handleAvatarUpload={handleAvatarUpload}
-        onboardingNickname={onboardingNickname}
-        setOnboardingNickname={setOnboardingNickname}
-        onboardingOccupation={onboardingOccupation}
-        setOnboardingOccupation={setOnboardingOccupation}
-        onboardingAbout={onboardingAbout}
-        setOnboardingAbout={setOnboardingAbout}
-        nicknameMemory={nicknameMemory}
-        setNicknameMemory={setNicknameMemory}
-        occupationMemory={occupationMemory}
-        setOccupationMemory={setOccupationMemory}
-        moreAboutUser={moreAboutUser}
-        setMoreAboutUser={setMoreAboutUser}
-        syncUserProfileToCloud={syncUserProfileToCloud}
-      />
+      {/* --- WELCOME & PROFILE SETUP ONBOARDING MODAL (FOR AUTHORIZED USERS ONLY) --- */}
+      {isLoggedIn && (isAuthorizedUser || isMasterAdmin) && (
+        <OnboardingModal
+          showWelcomeOnboarding={showWelcomeOnboarding}
+          setShowWelcomeOnboarding={setShowWelcomeOnboarding}
+          username={username}
+          gmail={gmail}
+          avatarImage={avatarImage}
+          avatarInitials={avatarInitials}
+          handleAvatarUpload={handleAvatarUpload}
+          onboardingNickname={onboardingNickname}
+          setOnboardingNickname={setOnboardingNickname}
+          onboardingOccupation={onboardingOccupation}
+          setOnboardingOccupation={setOnboardingOccupation}
+          onboardingAbout={onboardingAbout}
+          setOnboardingAbout={setOnboardingAbout}
+          nicknameMemory={nicknameMemory}
+          setNicknameMemory={setNicknameMemory}
+          occupationMemory={occupationMemory}
+          setOccupationMemory={setOccupationMemory}
+          moreAboutUser={moreAboutUser}
+          setMoreAboutUser={setMoreAboutUser}
+          syncUserProfileToCloud={syncUserProfileToCloud}
+        />
+      )}
 
       {/* --- PHASE 1: PRE-AUTHENTICATION LOGIN WINDOW --- */}
       <AnimatePresence mode="wait">
-        {!isAuthReady ? (
+        {!isAuthReady || (isLoggedIn && !authCheckComplete) ? (
           <motion.div
             key="auth-loading-screen"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#050814] select-none p-6 text-center"
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e0f12] select-none p-6 text-center"
           >
-            {/* Clean Transparent JARVIS Logo */}
+            {/* Clean Transparent Official Vector Mark */}
             <div className="relative flex items-center justify-center mb-4">
               <motion.img
-                src={JARVIS_LOGO_BASE64}
-                alt="JARVIS System Logo"
+                src="/app-icon.png"
+                alt="Official Logo"
                 initial={{ scale: 0.9, opacity: 0.8 }}
-                animate={{ scale: [0.96, 1.04, 0.96], opacity: [0.85, 1, 0.85] }}
-                transition={{ repeat: Infinity, duration: 2.5, ease: "easeInOut" }}
-                className="w-20 h-20 sm:w-24 sm:h-24 object-contain will-change-transform"
+                animate={{ scale: [0.95, 1.05, 0.95], opacity: [0.85, 1, 0.85] }}
+                transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
+                className="w-16 h-16 sm:w-20 sm:h-20 object-contain will-change-transform"
               />
             </div>
 
             {/* Title & Status */}
-            <h1 className="text-xl sm:text-2xl font-black tracking-[0.25em] text-white uppercase font-sans mb-1 bg-gradient-to-r from-sky-200 via-white to-cyan-300 bg-clip-text text-transparent">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-[0.2em] uppercase font-sans mb-1 bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
               JARVIS AI
             </h1>
-            <p className="text-[10px] font-mono tracking-[0.3em] text-[#00f3ff]/80 uppercase mb-4">
-              SYSTEM INITIALIZING & CONFIGURATION
+            <p className="text-[10px] font-mono tracking-[0.25em] text-zinc-400 uppercase mb-4">
+              SYSTEM INITIALIZING
             </p>
 
             {/* Progress line indicator */}
-            <div className="w-44 h-1 bg-slate-800/80 rounded-full overflow-hidden relative">
-              <div className="h-full bg-gradient-to-r from-cyan-500 to-[#00f3ff] rounded-full w-full animate-pulse" />
+            <div className="w-44 h-1 bg-zinc-800 rounded-full overflow-hidden relative">
+              <div className="h-full bg-gradient-to-r from-zinc-500 via-zinc-200 to-zinc-400 rounded-full w-full animate-pulse" />
             </div>
-            <p className="mt-3 text-[9px] font-mono tracking-widest text-slate-400 uppercase">
+            <p className="mt-3 text-[9px] font-mono tracking-widest text-zinc-500 uppercase">
               Securing Connection...
             </p>
           </motion.div>
@@ -6887,37 +4397,32 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             id="login-screen-container"
-            className="fixed inset-0 z-50 flex flex-col items-center justify-center p-3 sm:p-4 bg-[#050814] overflow-y-auto select-none"
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center p-3 sm:p-4 bg-[#0e0f12] overflow-y-auto select-none"
           >
-            {/* Ambient subtle glowing backdrops */}
-
-            {/* Frameless full-screen login layout */}
+            {/* Frameless centered dark zinc login layout */}
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.25 }}
               id="login-content-wrapper"
-              className="w-full max-w-[380px] sm:max-w-[420px] relative z-10 my-auto shrink-0 px-3 sm:px-4 py-6"
+              className="w-full max-w-[390px] sm:max-w-[420px] relative z-10 my-auto shrink-0 px-5 py-6 bg-[#18191c] border border-zinc-800 rounded-2xl shadow-2xl"
             >
-              {/* Header inside card matching screenshot */}
-              <div className="flex flex-col items-center mb-4 sm:mb-5 select-none">
-                <div className="w-12 h-12 flex items-center justify-center mb-2">
-                  <img src={JARVIS_LOGO_BASE64} alt="JARVIS Logo" className="w-full h-full object-contain" />
+              {/* Header inside card with official logo */}
+              <div className="flex flex-col items-center mb-5 select-none text-center">
+                <div className="mb-2 flex items-center justify-center">
+                  <img src="/app-logo.png" alt="Official Logo" className="h-10 sm:h-12 max-w-[240px] object-contain select-none" />
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-black tracking-[0.2em] text-slate-100 uppercase">
-                  JARVIS
-                </h1>
-                <p className="text-[9px] font-mono tracking-[0.25em] text-[#64748b] uppercase mt-1 text-center">
+                <p className="text-[10px] font-mono tracking-[0.2em] text-zinc-400 uppercase mt-0.5 text-center">
                   JUST A RATHER VERY INTELLIGENT SYSTEM
                 </p>
               </div>
 
-              {/* Capsule Segmented Tab Switcher with 60fps GPU-accelerated smooth slide */}
-              <div className="bg-[#060b1b] p-1 rounded-full border border-slate-800/80 grid grid-cols-2 relative select-none">
-                {/* Hardware-accelerated sliding active backdrop pill */}
+              {/* Capsule Segmented Tab Switcher */}
+              <div className="bg-[#121316] p-1 rounded-xl border border-zinc-800 grid grid-cols-2 relative select-none mb-4">
+                {/* Active backdrop pill */}
                 <motion.div
-                  className="absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-gradient-to-r from-[#182548] to-[#1e2f5b] border border-cyan-500/30 pointer-events-none will-change-transform "
+                  className="absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-zinc-800 border border-zinc-700/80 pointer-events-none will-change-transform"
                   animate={{ x: isSignUpMode ? "100%" : "0%" }}
                   transition={{
                     type: "spring",
@@ -6936,10 +4441,10 @@ export default function App() {
                     setLoginSuccess("");
                     setConfirmPasswordInput("");
                   }}
-                  className={`py-2 rounded-full text-[11px] sm:text-xs font-bold tracking-wider uppercase relative z-10 transition-colors duration-150 cursor-pointer text-center ${
+                  className={`py-2 rounded-lg text-xs font-semibold tracking-wider uppercase relative z-10 transition-colors duration-150 cursor-pointer text-center ${
                     !isSignUpMode
-                      ? "text-cyan-300"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "text-zinc-100"
+                      : "text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
                   SIGN IN
@@ -6954,19 +4459,19 @@ export default function App() {
                     setConfirmPasswordInput("");
                     setSignUpDisplayName("");
                   }}
-                  className={`py-2 rounded-full text-[11px] sm:text-xs font-bold tracking-wider uppercase relative z-10 transition-colors duration-150 cursor-pointer text-center ${
+                  className={`py-2 rounded-lg text-xs font-semibold tracking-wider uppercase relative z-10 transition-colors duration-150 cursor-pointer text-center ${
                     isSignUpMode
-                      ? "text-cyan-300"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "text-zinc-100"
+                      : "text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
                   REGISTER
                 </button>
               </div>
 
-              <form onSubmit={handleFirebaseEmailAuth} className="space-y-3">
+              <form onSubmit={handleFirebaseEmailAuth} className="space-y-3.5">
                 {loginError && (
-                  <div className="p-3 bg-rose-950/40 border border-rose-500/35 rounded-2xl text-[11px] text-rose-300 font-sans mb-2 space-y-1.5 animate-fadeIn">
+                  <div className="p-3 bg-rose-950/30 border border-rose-800/50 rounded-xl text-[11px] text-rose-300 font-sans mb-2 space-y-1.5 animate-fadeIn">
                     <div className="flex gap-2 items-start text-left">
                       <Info size={14} className="text-rose-400 mt-0.5 shrink-0" />
                       <div>
@@ -6979,7 +4484,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setLoginError("")}
-                        className="px-2.5 py-1 bg-slate-900 text-slate-400 hover:text-white transition-colors cursor-pointer rounded-lg border border-slate-800"
+                        className="px-2.5 py-1 bg-zinc-900 text-zinc-400 hover:text-white transition-colors cursor-pointer rounded-lg border border-zinc-800"
                       >
                         Dismiss
                       </button>
@@ -6988,7 +4493,7 @@ export default function App() {
                 )}
 
                 {loginSuccess && (
-                  <div className="p-3 bg-emerald-950/40 border border-emerald-500/35 rounded-2xl text-[11px] text-emerald-300 font-sans mb-2 space-y-1.5 animate-fadeIn">
+                  <div className="p-3 bg-emerald-950/30 border border-emerald-800/50 rounded-xl text-[11px] text-emerald-300 font-sans mb-2 space-y-1.5 animate-fadeIn">
                     <div className="flex gap-2 items-start text-left">
                       <Info size={14} className="text-emerald-400 mt-0.5 shrink-0" />
                       <div>
@@ -7000,7 +4505,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setLoginSuccess("")}
-                        className="px-2.5 py-1 bg-slate-900 text-slate-400 hover:text-white transition-colors cursor-pointer rounded-lg border border-slate-800"
+                        className="px-2.5 py-1 bg-zinc-900 text-zinc-400 hover:text-white transition-colors cursor-pointer rounded-lg border border-zinc-800"
                       >
                         Dismiss
                       </button>
@@ -7010,58 +4515,58 @@ export default function App() {
 
                 {isSignUpMode && (
                   <div className="transition-all duration-200 ease-out">
-                    <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mb-1 block">
+                    <label className="text-[10px] font-semibold text-zinc-400 tracking-wider uppercase mb-1 block">
                       DISPLAY NAME
                     </label>
-                    <div className="w-full bg-[#060b1b] border border-slate-800 focus-within:border-[#38bdf8]/60 focus-within:rounded-full px-3.5 py-2.5 flex items-center gap-2.5 transition-all">
-                      <User size={15} className="text-slate-500 shrink-0" />
+                    <div className="w-full bg-[#121316] border border-zinc-800 focus-within:border-zinc-600 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 transition-colors">
+                      <User size={15} className="text-zinc-500 shrink-0" />
                       <input
                         type="text"
                         required
                         placeholder="ENTER YOUR NAME"
                         value={signUpDisplayName}
                         onChange={(e) => setSignUpDisplayName(e.target.value)}
-                        className="w-full bg-transparent text-xs text-slate-200 placeholder:text-slate-600 outline-none uppercase tracking-wider"
+                        className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-600 outline-none uppercase tracking-wider"
                       />
                     </div>
                   </div>
                 )}
 
                 <div>
-                  <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mb-1 block">
+                  <label className="text-[10px] font-semibold text-zinc-400 tracking-wider uppercase mb-1 block">
                     EMAIL ADDRESS
                   </label>
-                  <div className="w-full bg-[#060b1b] border border-slate-800 focus-within:border-[#38bdf8]/60 focus-within:rounded-full px-3.5 py-2.5 flex items-center gap-2.5 transition-all">
-                    <Mail size={15} className="text-slate-500 shrink-0" />
+                  <div className="w-full bg-[#121316] border border-zinc-800 focus-within:border-zinc-600 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 transition-colors">
+                    <Mail size={15} className="text-zinc-500 shrink-0" />
                     <input
                       type="email"
                       required
                       placeholder="Enter your email"
                       value={authEmail}
                       onChange={(e) => setAuthEmail(e.target.value)}
-                      className="w-full bg-transparent text-xs text-slate-200 placeholder:text-slate-600 outline-none"
+                      className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-600 outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mb-1 block">
+                  <label className="text-[10px] font-semibold text-zinc-400 tracking-wider uppercase mb-1 block">
                     PASSWORD
                   </label>
-                  <div className="w-full bg-[#060b1b] border border-slate-800 focus-within:border-[#38bdf8]/60 focus-within:rounded-full px-3.5 py-2.5 flex items-center gap-2.5 transition-all">
-                    <Lock size={15} className="text-slate-500 shrink-0" />
+                  <div className="w-full bg-[#121316] border border-zinc-800 focus-within:border-zinc-600 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 transition-colors">
+                    <Lock size={15} className="text-zinc-500 shrink-0" />
                     <input
                       type={showPassword ? "text" : "password"}
                       required
                       placeholder="Enter your password"
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
-                      className="w-full bg-transparent text-xs text-slate-200 placeholder:text-slate-600 outline-none"
+                      className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-600 outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="text-slate-500 hover:text-slate-300 focus:outline-none transition-colors shrink-0 cursor-pointer"
+                      className="text-zinc-500 hover:text-zinc-300 focus:outline-none transition-colors shrink-0 cursor-pointer"
                     >
                       {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                     </button>
@@ -7070,23 +4575,23 @@ export default function App() {
 
                 {isSignUpMode && (
                   <div className="transition-all duration-200 ease-out">
-                    <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase mb-1 block">
+                    <label className="text-[10px] font-semibold text-zinc-400 tracking-wider uppercase mb-1 block">
                       CONFIRM PASSWORD
                     </label>
-                    <div className="w-full bg-[#060b1b] border border-slate-800 focus-within:border-[#38bdf8]/60 focus-within:rounded-full px-3.5 py-2.5 flex items-center gap-2.5 transition-all">
-                      <Lock size={15} className="text-slate-500 shrink-0" />
+                    <div className="w-full bg-[#121316] border border-zinc-800 focus-within:border-zinc-600 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 transition-colors">
+                      <Lock size={15} className="text-zinc-500 shrink-0" />
                       <input
                         type={showConfirmPassword ? "text" : "password"}
                         required
                         placeholder="Confirm your password"
                         value={confirmPasswordInput}
                         onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                        className="w-full bg-transparent text-xs text-slate-200 placeholder:text-slate-600 outline-none"
+                        className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-600 outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                        className="text-slate-500 hover:text-slate-300 focus:outline-none transition-colors shrink-0 cursor-pointer"
+                        className="text-zinc-500 hover:text-zinc-300 focus:outline-none transition-colors shrink-0 cursor-pointer"
                       >
                         {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
@@ -7099,7 +4604,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleForgotPassword}
-                      className="text-xs text-slate-400 hover:text-[#38bdf8] transition-colors cursor-pointer"
+                      className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
                     >
                       Forgot password?
                     </button>
@@ -7110,29 +4615,29 @@ export default function App() {
                 <button
                   type="submit"
                   id="login-action-btn"
-                  className="w-full cursor-pointer bg-gradient-to-r from-[#38bdf8] via-[#3b82f6] to-[#2563eb] hover:from-[#60a5fa] hover:to-[#1d4ed8] text-white py-3 rounded-full text-xs font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition-all mt-3 shadow-lg shadow-sky-500/20"
+                  className="w-full cursor-pointer bg-zinc-100 hover:bg-white text-zinc-950 py-2.5 sm:py-3 rounded-xl text-xs font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition-all mt-3 active:scale-[0.99]"
                 >
                   <LogIn size={15} />
                   <span>{isSignUpMode ? "REGISTER" : "SIGN IN"}</span>
                 </button>
 
-                {/* Subtext below button with clear readable styling */}
-                <p className="text-[11px] font-mono text-slate-400 text-center mt-1.5 tracking-wide">
+                {/* Subtext below button */}
+                <p className="text-[11px] font-mono text-zinc-400 text-center mt-1 tracking-wide">
                   {isSignUpMode ? "Initialize new profile" : "System standing by"}
                 </p>
 
-                {/* Divider with OR text matching screenshot */}
+                {/* Divider */}
                 <div className="relative flex py-2 items-center">
-                  <div className="flex-grow border-t border-slate-800/80"></div>
-                  <span className="shrink-0 mx-3 text-[10px] font-mono text-slate-500 uppercase tracking-widest">OR</span>
-                  <div className="flex-grow border-t border-slate-800/80"></div>
+                  <div className="flex-grow border-t border-zinc-800"></div>
+                  <span className="shrink-0 mx-3 text-[10px] font-mono text-zinc-500 uppercase tracking-widest">OR</span>
+                  <div className="flex-grow border-t border-zinc-800"></div>
                 </div>
 
-                {/* Google Sign In capsule button matching screenshot */}
+                {/* Google Sign In Button */}
                 <button
                   type="button"
                   onClick={handleGoogleSignInClick}
-                  className="w-full cursor-pointer bg-[#060b1b] hover:bg-[#101830] border border-slate-800 py-2.5 sm:py-3 rounded-full text-xs font-semibold text-slate-200 flex items-center justify-center gap-2.5 transition-all"
+                  className="w-full cursor-pointer bg-[#121316] hover:bg-zinc-800/80 border border-zinc-800 hover:border-zinc-700 py-2.5 sm:py-3 rounded-xl text-xs font-semibold text-zinc-200 flex items-center justify-center gap-2.5 transition-all"
                 >
                   <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-4 h-4 shrink-0">
                     <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
@@ -7145,9 +4650,17 @@ export default function App() {
               </form>
             </motion.div>
           </motion.div>
+        ) : (!isAuthorizedUser && !isMasterAdmin && authCheckComplete) ? (
+          /* --- ACCESS PENDING LOCK SCREEN FOR UNAUTHORIZED USERS --- */
+          <AccessPendingScreen
+            userEmail={googleUser?.email || gmail || ""}
+            userName={googleUser?.displayName || username || "Guest User"}
+            onLogout={handleLogOut}
+            showToast={showToast}
+          />
         ) : (
           /* --- PHASE 2: THREE-SCREEN EXPERIENCE INSIDE RESPONSIVE PHONE MOCK CHASSIS --- */
-          <div key="workspace-main-wrapper" className="flex-1 w-full max-w-7xl mx-auto p-1.5 sm:p-4 md:p-6 flex flex-col relative z-10 h-full pb-1 md:pb-4">
+          <div key="workspace-main-wrapper" className="flex-1 w-full max-w-6xl mx-auto p-1.5 sm:p-3 md:p-5 lg:p-6 flex flex-col relative z-10 h-full overflow-hidden safe-pb-area">
             
             {/* MAIN DESKTOP RENDER CORE PANEL */}
             <div className="flex-1 flex flex-col relative overflow-hidden transition-all duration-300 min-h-[500px] md:min-h-[660px]">
@@ -7163,7 +4676,7 @@ export default function App() {
                       animate="visible"
                       exit="exit"
                       transition={{ duration: 0.35, ease: "easeOut" }}
-                      className="absolute inset-0 flex flex-col justify-between px-2 pb-1 pt-4 md:p-4 transform-gpu"
+                      className="absolute inset-0 flex flex-col justify-between px-2 sm:px-4 md:px-6 pb-1 pt-2 sm:pt-4 md:p-4 max-w-4xl mx-auto w-full transform-gpu"
                       style={{ willChange: "transform, opacity, filter" }}
                     >
                       {/* Interactive Header */}
@@ -7210,13 +4723,18 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
-                            className="flex items-center gap-1.5 text-sm sm:text-base cursor-pointer outline-none select-none py-1"
+                            className="flex items-center gap-2.5 cursor-pointer outline-none select-none py-1.5 px-3 sm:px-3.5 rounded-xl hover:bg-zinc-800/60 transition-all group"
                           >
-                            <img src={JARVIS_LOGO_BASE64} alt="JARVIS" className="w-5 h-5 object-contain inline-block" />
-                            <span className="font-extrabold bg-gradient-to-r from-sky-300 via-white to-cyan-300 bg-clip-text text-transparent">
-                              {activeChatMode}
+                            <img
+                              src="/app-logo.png"
+                              alt="Official Logo"
+                              className="h-6 sm:h-7 md:h-8 object-contain max-w-[130px] sm:max-w-[150px] select-none ml-1 sm:ml-1.5"
+                            />
+                            <div className="w-[1px] h-4 bg-zinc-800/90 shrink-0 self-center mx-1" />
+                            <span className="font-medium text-zinc-100 group-hover:text-white tracking-wide text-xs sm:text-sm font-sans transition-colors">
+                              {activeChatMode.replace("Jarvis ", "")}
                             </span>
-                            <span className="text-[10px] text-slate-400">▾</span>
+                            <span className="text-[10px] text-zinc-400 group-hover:text-zinc-200 transition-colors">▾</span>
                           </button>
 
                           <AnimatePresence>
@@ -7234,7 +4752,7 @@ export default function App() {
                                   animate={{ opacity: 1, y: 0, scale: 1 }}
                                   exit={{ opacity: 0, y: -6, scale: 0.96 }}
                                   transition={{ duration: 0.15, ease: "easeOut" }}
-                                  className="absolute top-full mt-2 w-[280px] liquid-glass border border-white/15 rounded-2xl p-2 z-50 text-left select-none shadow-2xl backdrop-blur-2xl"
+                                  className="absolute top-full mt-2 w-[290px] bg-[#18191c] border border-zinc-800 rounded-2xl p-2 z-50 text-left select-none shadow-2xl backdrop-blur-xl flex flex-col gap-1"
                                 >
                                   {/* Option 1: Jarvis Lightning */}
                                   <button
@@ -7245,17 +4763,17 @@ export default function App() {
                                     }}
                                     className={`w-full flex flex-col p-3 rounded-xl cursor-pointer text-left transition-all ${
                                       activeChatMode === "Jarvis Lightning"
-                                        ? "bg-[#00f3ff]/10 text-[#00f3ff]"
-                                        : "text-slate-300 hover:bg-white/5 hover:text-white"
+                                        ? "bg-zinc-800 border border-zinc-700/80 text-zinc-100 shadow-sm"
+                                        : "text-zinc-300 hover:bg-zinc-800/50 hover:text-zinc-100 border border-transparent"
                                     }`}
                                   >
                                     <div className="flex items-center justify-between">
-                                      <span className="text-[11px] font-bold">{"Jarvis Lightning"}</span>
+                                      <span className="text-xs font-bold font-mono tracking-wide">Jarvis Lightning</span>
                                       {activeChatMode === "Jarvis Lightning" && (
-                                        <span className="text-[10px] text-[#00f3ff]">●</span>
+                                        <span className="w-2 h-2 rounded-full bg-zinc-200 shadow-sm"></span>
                                       )}
                                     </div>
-                                    <span className="text-[9.5px] text-slate-400 mt-1 leading-normal font-sans">
+                                    <span className="text-[10.5px] text-zinc-400 mt-1 leading-normal font-sans">
                                       For getting ultra-fast instant responses
                                     </span>
                                   </button>
@@ -7269,17 +4787,17 @@ export default function App() {
                                     }}
                                     className={`w-full flex flex-col p-3 rounded-xl cursor-pointer text-left transition-all ${
                                       activeChatMode === "Jarvis Core"
-                                        ? "bg-[#00f3ff]/10 text-[#00f3ff]"
-                                        : "text-slate-300 hover:bg-white/5 hover:text-white"
+                                        ? "bg-zinc-800 border border-zinc-700/80 text-zinc-100 shadow-sm"
+                                        : "text-zinc-300 hover:bg-zinc-800/50 hover:text-zinc-100 border border-transparent"
                                     }`}
                                   >
                                     <div className="flex items-center justify-between">
-                                      <span className="text-[11px] font-bold">{"Jarvis Core"}</span>
+                                      <span className="text-xs font-bold font-mono tracking-wide">Jarvis Core</span>
                                       {activeChatMode === "Jarvis Core" && (
-                                        <span className="text-[10px] text-[#00f3ff]">●</span>
+                                        <span className="w-2 h-2 rounded-full bg-zinc-200 shadow-sm"></span>
                                       )}
                                     </div>
-                                    <span className="text-[9.5px] text-slate-400 mt-1 leading-normal font-sans">
+                                    <span className="text-[10.5px] text-zinc-400 mt-1 leading-normal font-sans">
                                       All-rounder for everyday tasks and multimodal logic
                                     </span>
                                   </button>
@@ -7293,17 +4811,17 @@ export default function App() {
                                     }}
                                     className={`w-full flex flex-col p-3 rounded-xl cursor-pointer text-left transition-all ${
                                       activeChatMode === "Jarvis Expert"
-                                        ? "bg-[#00f3ff]/10 text-[#00f3ff]"
-                                        : "text-slate-300 hover:bg-white/5 hover:text-white"
+                                        ? "bg-zinc-800 border border-zinc-700/80 text-zinc-100 shadow-sm"
+                                        : "text-zinc-300 hover:bg-zinc-800/50 hover:text-zinc-100 border border-transparent"
                                     }`}
                                   >
                                     <div className="flex items-center justify-between">
-                                      <span className="text-[11px] font-bold">{"Jarvis Expert"}</span>
+                                      <span className="text-xs font-bold font-mono tracking-wide">Jarvis Expert</span>
                                       {activeChatMode === "Jarvis Expert" && (
-                                        <span className="text-[10px] text-[#00f3ff]">●</span>
+                                        <span className="w-2 h-2 rounded-full bg-zinc-200 shadow-sm"></span>
                                       )}
                                     </div>
-                                    <span className="text-[9.5px] text-slate-400 mt-1 leading-normal font-sans">
+                                    <span className="text-[10.5px] text-zinc-400 mt-1 leading-normal font-sans">
                                       Deep research, tool integration & profound reasoning
                                     </span>
                                   </button>
@@ -7363,19 +4881,19 @@ export default function App() {
                                     animate={{ opacity: 1, y: 0, scale: 1 }}
                                     exit={{ opacity: 0, y: 10, scale: 0.96 }}
                                     transition={{ duration: 0.18, ease: "easeOut" }}
-                                    className="absolute right-0 mt-2.5 w-[320px] liquid-glass border border-white/15 rounded-2xl p-4 z-50 text-left select-none shadow-2xl backdrop-blur-2xl"
+                                    className="absolute right-0 mt-2.5 w-[320px] bg-[#18191c] border border-zinc-800 rounded-2xl p-4 z-50 text-left select-none shadow-2xl backdrop-blur-xl"
                                   >
-                                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3">
+                                    <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5 mb-3">
                                       <div className="flex items-end gap-1.5 sm:gap-2">
-                                        <Compass size={16} className="text-[#00f3ff] animate-spin will-change-transform-slow" />
-                                        <span className="text-xs font-bold font-mono tracking-wider text-[#00f3ff]">JARVIS NAVIGATION FEED</span>
+                                        <Compass size={16} className="text-zinc-300 animate-spin will-change-transform-slow" />
+                                        <span className="text-xs font-bold font-mono tracking-wider text-zinc-200">JARVIS NAVIGATION FEED</span>
                                       </div>
                                       <span className={`text-[9px] font-black tracking-widest px-1.5 py-0.5 rounded ${
                                         userLocation.granted 
                                           ? "bg-emerald-500/20 text-emerald-400" 
                                           : userLocation.loading 
                                           ? "bg-amber-500/20 text-amber-400" 
-                                          : "bg-slate-800 text-slate-400"
+                                          : "bg-zinc-800 text-zinc-400"
                                       }`}>
                                         {userLocation.granted ? "OPERATIONAL" : userLocation.loading ? "LOADING" : "OFFLINE"}
                                       </span>
@@ -7383,15 +4901,15 @@ export default function App() {
 
                                     {/* Location Info Box */}
                                     <div className="space-y-3 font-mono text-[11px] leading-relaxed">
-                                      <div className="p-2.5 rounded-xl bg-black/40 border border-slate-800/80">
-                                        <div className="text-slate-400 text-[10px] mb-1">CURRENT RESOLVED REGION:</div>
-                                        <div className="text-white font-bold font-sans mb-3">
-                                          {userLocation.address || "Standby - Uluberia, West Bengal"}
+                                      <div className="p-2.5 rounded-xl bg-[#121316] border border-zinc-800">
+                                        <div className="text-zinc-400 text-[10px] mb-1">CURRENT RESOLVED REGION:</div>
+                                        <div className="text-zinc-100 font-bold font-sans mb-3">
+                                          {userLocation.address || (userLocation.loading ? "Acquiring GPS Signal..." : "Location Unset / GPS Standby")}
                                         </div>
                                         
                                         {/* Real-time Weather Widget */}
-                                        <div className="pt-2.5 border-t border-slate-800/50">
-                                          <div className="text-slate-400 text-[9px] mb-1.5 uppercase font-semibold tracking-wider">Real-time Weather Report:</div>
+                                        <div className="pt-2.5 border-t border-zinc-800/80">
+                                          <div className="text-zinc-400 text-[9px] mb-1.5 uppercase font-semibold tracking-wider">Real-time Weather Report:</div>
                                           <WeatherWidget  />
                                         </div>
                                       </div>
@@ -7405,7 +4923,7 @@ export default function App() {
                                             syncGeolocation();
                                             speakJARVISResponse("Acquiring fresh device geolocation data streams now.", false, true);
                                           }}
-                                          className="w-full py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400 text-white font-bold text-[10.5px] cursor-pointer flex items-center justify-center gap-1.5 transition-all"
+                                          className="w-full py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 font-bold text-[10.5px] cursor-pointer flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95"
                                         >
                                           <RefreshCw size={11} className={userLocation.loading ? "animate-spin will-change-transform" : ""} />
                                           {userLocation.granted ? "FORCE RE-SYNC GPS" : "SYNC DEVICE LOCATION"}
@@ -7423,7 +4941,7 @@ export default function App() {
                             whileHover={{ scale: 1.05 }}
                             whileTap={{ scale: 0.95 }}
                             onClick={startNewChat}
-                            className="p-2 rounded-xl border border-transparent text-[#00f3ff] hover:bg-[#00f3ff]/10 hover:border-[#00f3ff]/20 transition-all cursor-pointer outline-none flex items-center justify-center"
+                            className="p-2.5 rounded-xl border border-white/10 bg-white/5 text-zinc-200 hover:text-white hover:bg-white/10 hover:border-white/20 backdrop-blur-md transition-all cursor-pointer outline-none flex items-center justify-center"
                             title="Start New Chat Session"
                           >
                             <Edit2 size={18} />
@@ -7508,17 +5026,17 @@ export default function App() {
                               }}
                               className="flex-grow flex-1 flex flex-col items-center justify-center max-w-2xl mx-auto w-full select-none text-center origin-center relative overflow-hidden py-4 sm:py-6"
                             >
-                              {/* Clean Transparent JARVIS PNG Logo Above Greeting Text */}
+                              {/* Clean Transparent Official Vector Logo Above Greeting Text */}
                               <div className="mb-3.5 flex items-center justify-center">
                                 <img
-                                  src={JARVIS_LOGO_BASE64}
-                                  alt="JARVIS"
-                                  className="w-14 h-14 sm:w-16 sm:h-16 object-contain"
+                                  src="/app-icon.png"
+                                  alt="Official Logo"
+                                  className="w-14 h-14 sm:w-16 sm:h-16 object-contain select-none"
                                 />
                               </div>
 
                               {/* Centered Dynamic Greeting */}
-                              <h3 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight text-center font-sans px-4 leading-snug bg-gradient-to-r from-sky-300 via-white to-cyan-300 bg-clip-text text-transparent">
+                              <h3 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight text-center font-sans px-4 leading-snug bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
                                 {homeGreeting}
                               </h3>
                             </motion.div>
@@ -7533,377 +5051,40 @@ export default function App() {
                             (!activeSessionId && renderedMessages.length === 0)
                               ? "max-h-[160px] cursor-default shrink-0"
                               : "flex-1 min-h-0"
-                          } overflow-y-auto space-y-3 pr-1 scrollbar-none pb-4`}
+                          } overflow-y-auto space-y-3 pr-1 scrollbar-none pb-4 overscroll-contain will-change-scroll`}
                         >
                           <AnimatePresence initial={false}>
-                            {(() => {
-                              return renderedMessages.map((m) => {
-                                const isCurrentlyTyping = m.sender === "jarvis" && !completedTypingMessageIds[m.id];
-                                
-                                const lastPdfUrl = renderedMessages
-                                  .slice(0, renderedMessages.indexOf(m) + 1)
-                                  .reverse()
-                                  .find(msg => msg.attachmentType === 'application/pdf' || msg.attachment?.startsWith('data:application/pdf'))?.attachment || null;
-
+                            {renderedMessages.map((m) => {
+                              const isCurrentlyTyping = m.sender === "jarvis" && !completedTypingMessageIds[m.id];
                               return (
-                                <motion.div
+                                <ChatMessageBubble
                                   key={m.id}
-                                  layout="position"
-                                  initial={{ opacity: 0, y: 15, scale: 0.98 }}
-                                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                                  exit={{ opacity: 0, y: -10, scale: 0.98 }}
-                                  transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                                  style={{ transformOrigin: m.sender === "user" ? "bottom right" : "bottom left" }}
-                                  className={`w-full max-w-full flex flex-col font-sans ${m.sender === "user" ? "items-end" : "items-start"}`}
-                                >
-                                  {/* Message content layout */}
-                                  <div 
-                                    onClick={() => {
-                                      if (isCurrentlyTyping) {
-                                        setCompletedTypingMessageIds(prev => ({ ...prev, [m.id]: true }));
-                                      }
-                                    }}
-                                    onContextMenu={(e: any) => {
-                                      if (m.sender === "user") {
-                                        handleUserMessageContextMenu(e, m);
-                                      }
-                                    }}
-                                    onTouchStart={(e: any) => {
-                                      if (m.sender === "user") {
-                                        handleTouchStart(e, m);
-                                      }
-                                    }}
-                                    onTouchEnd={(e: any) => {
-                                      if (m.sender === "user") {
-                                        handleTouchEnd();
-                                      }
-                                    }}
-                                    className={`chat-message-bubble leading-relaxed relative font-sans min-w-0 overflow-hidden break-words select-text cursor-text transition-all duration-300 ${
-                                      isCurrentlyTyping ? "cursor-pointer select-none" : ""
-                                    } ${
-                                      m.sender === "user"
-                                        ? "max-w-[85%] sm:max-w-[80%] p-3.5 sm:p-4 px-4.5 sm:px-5 rounded-[22px] rounded-br-sm liquid-bubble-user text-white text-[13px] self-end ml-auto font-sans"
-                                        : "w-full p-4 pl-0 py-2 bg-transparent text-[#e2f8ff] border-none shadow-none text-[13.5px] self-start"
-                                    }`}
-                                    title={isCurrentlyTyping ? "Click to instantly complete typing" : undefined}
-                                  >
-                                    {m.attachment && (
-                                      <div className={`mb-3 overflow-hidden rounded-xl border border-[#00f3ff]/30 shadow-md ${
-                                        m.sender === "jarvis" ? "max-w-xl" : "max-w-xs"
-                                      }`}>
-                                        {m.attachmentType?.startsWith('audio/') ? (
-                                          <audio 
-                                            controls 
-                                            src={m.attachment} 
-                                            className="w-full h-12"
-                                          />
-                                        ) : (
-                                          <img 
-                                            src={m.attachment} 
-                                            alt="Visual Layer" 
-                                            onClick={() => {
-                                              setLightboxImageUrl(m.attachment || null);
-                                              setLightboxZoom(1);
-                                            }}
-                                            className={`w-full object-cover rounded cursor-zoom-in hover:opacity-90 active:scale-[0.98] transition-all ${
-                                              m.sender === "jarvis" ? "max-h-96" : "max-h-32"
-                                            }`} 
-                                            referrerPolicy="no-referrer" 
-                                          />
-                                        )}
-                                      </div>
-                                    )}
-                                    {m.sender === "user" && m.isDriveSynced && (
-                                      <div className="flex items-center gap-1.5 mb-2 px-2.5 py-1.5 bg-[#0f172a]/80 backdrop-blur-md rounded-lg border border-[#00f3ff]/20 shadow-sm w-fit">
-                                        <svg viewBox="0 0 48 48" className="w-3.5 h-3.5 shrink-0">
-                                          <path fill="#FFC107" d="M17 7l6.5 11.5L17 30l-6.5-11.5z"></path>
-                                          <path fill="#1976D2" d="M30 30l6.5-11.5L43 30z"></path>
-                                          <path fill="#4CAF50" d="M17 30h13l-6.5 11.5z"></path>
-                                        </svg>
-                                        <span className="text-[10px] font-medium text-[#e2f8ff]">Saved in Google Drive</span>
-                                        {m.driveLink && (
-                                          <a href={m.driveLink} target="_blank" rel="noopener noreferrer" className="ml-1.5 p-1 hover:bg-white/10 rounded-full transition-colors cursor-pointer active:scale-95" title="View in Drive">
-                                            <ExternalLink size={10} className="text-[#00f3ff]" />
-                                          </a>
-                                        )}
-                                      </div>
-                                    )}
-                                    <div className="font-sans text-[14.5px] sm:text-[15px] leading-relaxed select-text cursor-text text-slate-100">
-                                      {m.generationStatus === "generating" && !m.attachment && (!m.text || m.text.trim() === "") ? (
-                                        <div className="py-2 flex items-center gap-1.5 text-slate-400">
-                                          <span className="w-2 h-2 rounded-full bg-slate-400/80 animate-pulse" style={{ animationDelay: '0ms' }} />
-                                          <span className="w-2 h-2 rounded-full bg-slate-400/80 animate-pulse" style={{ animationDelay: '200ms' }} />
-                                          <span className="w-2 h-2 rounded-full bg-slate-400/80 animate-pulse" style={{ animationDelay: '400ms' }} />
-                                        </div>
-                                      ) : (
-                                        <ChatMessageContent 
-                                          text={m.text} 
-                                          sender={m.sender}
-                                          latestPdfUrl={lastPdfUrl}
-                                          isTypingActive={isCurrentlyTyping}
-                                          onTypingComplete={() => {
-                                            setCompletedTypingMessageIds(prev => ({ ...prev, [m.id]: true }));
-                                          }}
-                                        />
-                                      )}
-                                    </div>
-
-                                    {m.sender === "jarvis" && m.savedMemoryText && (
-                                      <motion.div 
-                                        variants={slideHorizontalVariants}
-                                        initial="hidden"
-                                        animate="visible"
-                                        transition={{ delay: 0.2, duration: 0.3 }}
-                                        className="mt-3 inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-[#031525]/50 border border-cyan-500/25 text-cyan-400 text-xs font-mono max-w-sm backdrop-blur-sm select-none"
-                                      >
-                                        <div className="w-6 h-6 rounded-lg bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center shrink-0">
-                                          <Database size={11} className="text-cyan-300 animate-pulse" />
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                          <span className="font-sans font-black text-[#00f3ff] uppercase text-[8px] tracking-widest leading-none block mb-0.5">
-                                            Persistent Memory Synced
-                                          </span>
-                                          <span className="text-slate-300 text-[10.5px] font-sans font-medium truncate block leading-snug">
-                                            “{m.savedMemoryText}”
-                                          </span>
-                                        </div>
-                                      </motion.div>
-                                    )}
-
-                                    {m.generationType && (
-                                      <InlineWorkspaceCard 
-                                        message={m} 
-                                        setAttachedFile={setAttachedFile} 
-                                        setMessages={setMessages} 
-                                      />
-                                    )}
-
-                                    {/* Icon Action Bar for JARVIS messages */}
-                                    {m.sender !== "user" && !isCurrentlyTyping && (
-                                      <div className="mt-2.5 flex items-center gap-1 sm:gap-2 select-none text-slate-400 relative">
-                                        {/* 1. Copy Icon Button */}
-                                        <button
-                                          onClick={() => copyMessageText(m.id, m.text)}
-                                          className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
-                                          title="Copy message"
-                                        >
-                                          {copiedMsgId === m.id ? (
-                                            <Check size={16} className="text-emerald-400" />
-                                          ) : (
-                                            <Copy size={16} />
-                                          )}
-                                        </button>
-
-                                        {/* 3. Share Icon Button */}
-                                        <button
-                                          onClick={() => handleShareMessage(m.text)}
-                                          className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
-                                          title="Share message"
-                                        >
-                                          <Share2 size={16} />
-                                        </button>
-
-                                        {/* 4. More Options (3 dots) Icon Button */}
-                                        <div className="relative">
-                                          <button
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              if (activeMsgMenuId === m.id) {
-                                                setActiveMsgMenuId(null);
-                                                setMsgMenuPos(null);
-                                              } else {
-                                                const rect = e.currentTarget.getBoundingClientRect();
-                                                const placeAbove = rect.top > 250;
-                                                const leftPos = Math.max(12, Math.min(rect.left - 130, window.innerWidth - 228));
-                                                if (placeAbove) {
-                                                  setMsgMenuPos({
-                                                    bottom: window.innerHeight - rect.top + 6,
-                                                    left: leftPos,
-                                                    placeAbove: true,
-                                                  });
-                                                } else {
-                                                  setMsgMenuPos({
-                                                    top: rect.bottom + 6,
-                                                    left: leftPos,
-                                                    placeAbove: false,
-                                                  });
-                                                }
-                                                setActiveMsgMenuId(m.id);
-                                              }
-                                            }}
-                                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                              activeMsgMenuId === m.id
-                                                ? "text-cyan-400 bg-white/10"
-                                                : "text-slate-400 hover:text-white hover:bg-white/10"
-                                            }`}
-                                            title="More options"
-                                          >
-                                            <MoreVertical size={16} />
-                                          </button>
-
-                                          {/* Floating Popup Window using fixed viewport positioning */}
-                                          <AnimatePresence>
-                                            {activeMsgMenuId === m.id && (
-                                              <>
-                                                {/* Backdrop overlay to close menu on click outside */}
-                                                <div 
-                                                  className="fixed inset-0 z-50 bg-transparent"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setActiveMsgMenuId(null);
-                                                    setMsgMenuPos(null);
-                                                  }}
-                                                  onTouchStart={(e) => {
-                                                    e.stopPropagation();
-                                                    setActiveMsgMenuId(null);
-                                                    setMsgMenuPos(null);
-                                                  }}
-                                                />
-                                                <motion.div
-                                                  initial={{ opacity: 0, scale: 0.92, y: msgMenuPos?.placeAbove ? 6 : -6 }}
-                                                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                                                  exit={{ opacity: 0, scale: 0.92, y: msgMenuPos?.placeAbove ? 6 : -6 }}
-                                                  transition={{ duration: 0.15, ease: "easeOut" }}
-                                                  style={{
-                                                    position: "fixed",
-                                                    top: msgMenuPos?.top !== undefined ? `${msgMenuPos.top}px` : undefined,
-                                                    bottom: msgMenuPos?.bottom !== undefined ? `${msgMenuPos.bottom}px` : undefined,
-                                                    left: `${msgMenuPos?.left ?? 12}px`,
-                                                  }}
-                                                  className="w-54 bg-[#0d1326]/95 backdrop-blur-2xl border border-white/20 rounded-2xl p-2.5 z-[9999] text-left select-none text-slate-100 font-sans"
-                                                  onClick={(e) => e.stopPropagation()}
-                                                >
-                                                  {/* Header Timestamp */}
-                                                  <div className="text-[11px] font-medium text-slate-400 px-2 py-1 select-none">
-                                                    {m.timestamp ? (m.timestamp.includes("AM") || m.timestamp.includes("PM") ? `Today, ${m.timestamp}` : m.timestamp) : `Today, ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
-                                                  </div>
-
-                                                  {/* Branch in new chat */}
-                                                  <button
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      handleBranchNewChat(m);
-                                                    }}
-                                                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white transition-all cursor-pointer text-left"
-                                                  >
-                                                    <GitFork size={15} className="text-slate-300 shrink-0" />
-                                                    <span>Branch in new chat</span>
-                                                  </button>
-
-                                                  <div className="my-1.5 border-b border-white/10" />
-
-                                                  {/* Model used header */}
-                                                  <div className="text-[11px] font-medium text-slate-400 px-2 py-0.5 select-none">
-                                                    {`Used ${formatModelName(m.modelUsed)}`}
-                                                  </div>
-
-                                                  {/* Retry */}
-                                                  <button
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      setActiveMsgMenuId(null);
-                                                      setMsgMenuPos(null);
-                                                      handleRetryMessage(m);
-                                                    }}
-                                                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white transition-all cursor-pointer text-left"
-                                                  >
-                                                    <RotateCcw size={15} className="text-slate-300 shrink-0" />
-                                                    <span>Retry</span>
-                                                  </button>
-
-                                                  {/* Use Thinking */}
-                                                  <button
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      handleUseThinking(m);
-                                                    }}
-                                                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white transition-all cursor-pointer text-left"
-                                                  >
-                                                    <Lightbulb size={15} className="text-slate-300 shrink-0" />
-                                                    <span>
-                                                      {Boolean(m.attachment || m.attachmentType?.includes("image") || m.modelUsed?.includes("image"))
-                                                        ? "Use Thinking (Flash Image)"
-                                                        : "Use Thinking"}
-                                                    </span>
-                                                  </button>
-
-                                                  {/* Search the web */}
-                                                  <button
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      handleSearchTheWeb(m);
-                                                    }}
-                                                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white transition-all cursor-pointer text-left"
-                                                  >
-                                                    <Globe size={15} className="text-slate-300 shrink-0" />
-                                                    <span>Search the web</span>
-                                                  </button>
-
-                                                  {/* Make PDF */}
-                                                  <button
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      setActiveMsgMenuId(null);
-                                                      setMsgMenuPos(null);
-                                                      downloadMessageAsPDF(m.text);
-                                                    }}
-                                                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white transition-all cursor-pointer text-left"
-                                                  >
-                                                    <FileText size={15} className="text-slate-300 shrink-0" />
-                                                    <span>Make PDF</span>
-                                                  </button>
-                                                </motion.div>
-                                              </>
-                                            )}
-                                          </AnimatePresence>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                  {m.sender === "user" && (
-                                    <div className="flex items-center gap-2 mt-1 px-1.5 text-[8.5px] font-mono tracking-wider justify-end self-end mr-2">
-                                      <span className="tracking-widest text-[#00f3ff]/45 uppercase select-none font-bold">
-                                        {m.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                      </span>
-                                    </div>
-                                  )}
-                                </motion.div>
+                                  m={m}
+                                  isCurrentlyTyping={isCurrentlyTyping}
+                                  lastPdfUrl={pdfUrlByMessageId[m.id] || null}
+                                  copiedMsgId={copiedMsgId}
+                                  activeMsgMenuId={activeMsgMenuId}
+                                  msgMenuPos={msgMenuPos}
+                                  onCompleteTyping={handleCompleteTyping}
+                                  onUserContextMenu={handleUserMessageContextMenu}
+                                  onTouchStart={handleTouchStart}
+                                  onTouchEnd={handleTouchEnd}
+                                  onCopyMessage={copyMessageText}
+                                  onShareMessage={handleShareMessage}
+                                  onToggleMsgMenu={handleToggleMsgMenu}
+                                  onCloseMsgMenu={handleCloseMsgMenu}
+                                  onBranchNewChat={handleBranchNewChat}
+                                  onRetryMessage={handleRetryMessage}
+                                  onUseThinking={handleUseThinking}
+                                  onSearchTheWeb={handleSearchTheWeb}
+                                  onDownloadPDF={downloadMessageAsPDF}
+                                  onImageClick={handleImageClick}
+                                  onOpenSourcesDrawer={handleOpenSourcesDrawer}
+                                  setAttachedFile={setAttachedFile}
+                                  setMessages={setMessages}
+                                />
                               );
-                            });
-                          })()}
-
-                            {/* Gemini-Style 3-Dots Animated Thinking Loader */}
-                            {activeSessionId && workingSessionIds[activeSessionId] && (
-                              <motion.div
-                                key="jarvis-thinking-indicator"
-                                variants={slideHorizontalVariants}
-                                        initial="hidden"
-                                animate="visible"
-                                exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.15 } }}
-                                transition={{ duration: 0.25 }}
-                                className="flex flex-col w-full items-start font-sans select-none mb-4"
-                              >
-                                <div className="px-4 py-3.5 bg-[#091530]/60 border border-[#00f3ff]/20 rounded-2xl rounded-bl-sm backdrop-blur-md">
-                                  <div className="flex items-center gap-1.5 h-2">
-                                    <motion.span
-                                      className="w-1.5 h-1.5 rounded-full bg-[#00f3ff]"
-                                      animate={{ y: [0, -3, 0], opacity: [0.5, 1, 0.5] }}
-                                      transition={{ repeat: Infinity, duration: 1.2, ease: "easeInOut", delay: 0 }}
-                                    />
-                                    <motion.span
-                                      className="w-1.5 h-1.5 rounded-full bg-[#00f3ff]"
-                                      animate={{ y: [0, -3, 0], opacity: [0.5, 1, 0.5] }}
-                                      transition={{ repeat: Infinity, duration: 1.2, ease: "easeInOut", delay: 0.2 }}
-                                    />
-                                    <motion.span
-                                      className="w-1.5 h-1.5 rounded-full bg-[#00f3ff]"
-                                      animate={{ y: [0, -3, 0], opacity: [0.5, 1, 0.5] }}
-                                      transition={{ repeat: Infinity, duration: 1.2, ease: "easeInOut", delay: 0.4 }}
-                                    />
-                                  </div>
-                                </div>
-                              </motion.div>
-                            )}
+                            })}
                           </AnimatePresence>
                         </div>
 
@@ -8135,13 +5316,13 @@ export default function App() {
                                       key={idx}
                                       type="button"
                                       onClick={() => setInputText(style.prompt)}
-                                      className="flex-shrink-0 w-[145px] hover:w-[155px] p-2.5 rounded-xl text-left bg-black/40 hover:bg-black/85 border border-[#00f3ff]/10 hover:border-[#00f3ff]/50 transition-all duration-300 relative overflow-hidden group cursor-pointer"
+                                      className="flex-shrink-0 w-[145px] hover:w-[155px] p-2.5 rounded-xl text-left bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 transition-all duration-300 relative overflow-hidden group cursor-pointer"
                                     >
                                       {/* Color background accent inside style cards */}
-                                      <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-[#00f3ff] via-sky-500 to-transparent" />
+                                      <div className="absolute top-0 left-0 w-1 h-full bg-zinc-500" />
                                       <div className="text-[17px] mb-1 group-hover:scale-125 transition-transform duration-300">{style.icon}</div>
-                                      <div className="text-[9.5px] font-bold text-white block truncate mb-0.5">{style.name}</div>
-                                      <div className="text-[7.5px] text-slate-400 leading-tight block break-words h-6 overflow-hidden line-clamp-2">{style.desc}</div>
+                                      <div className="text-[9.5px] font-bold text-zinc-100 block truncate mb-0.5">{style.name}</div>
+                                      <div className="text-[7.5px] text-zinc-400 leading-tight block break-words h-6 overflow-hidden line-clamp-2">{style.desc}</div>
                                     </button>
                                   ))}
 
@@ -8181,12 +5362,12 @@ export default function App() {
                                       key={idx}
                                       type="button"
                                       onClick={() => setInputText(style.prompt)}
-                                      className="flex-shrink-0 w-[145px] hover:w-[155px] p-2.5 rounded-xl text-left bg-black/40 hover:bg-black/85 border border-[#00f3ff]/10 hover:border-[#00f3ff]/50 transition-all duration-300 relative overflow-hidden group cursor-pointer"
+                                      className="flex-shrink-0 w-[145px] hover:w-[155px] p-2.5 rounded-xl text-left bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 transition-all duration-300 relative overflow-hidden group cursor-pointer"
                                     >
-                                      <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-rose-500 via-pink-400 to-transparent" />
+                                      <div className="absolute top-0 left-0 w-1 h-full bg-zinc-500" />
                                       <div className="text-[17px] mb-1 group-hover:scale-125 transition-transform duration-300">{style.icon}</div>
-                                      <div className="text-[9.5px] font-bold text-white block truncate mb-0.5">{style.name}</div>
-                                      <div className="text-[7.5px] text-slate-400 leading-tight block break-words h-6 overflow-hidden line-clamp-2">{style.desc}</div>
+                                      <div className="text-[9.5px] font-bold text-zinc-100 block truncate mb-0.5">{style.name}</div>
+                                      <div className="text-[7.5px] text-zinc-400 leading-tight block break-words h-6 overflow-hidden line-clamp-2">{style.desc}</div>
                                     </button>
                                   ))}
                                 </div>
@@ -8195,26 +5376,26 @@ export default function App() {
 
                             {/* === SELECTED CHAT OPTION TAG === */}
                             {(activeChatTag === "image" || activeChatTag === "video") && (
-                              <div className="flex items-center justify-between mx-2 mb-2 p-2 bg-black/60 border border-[#00f3ff]/25 rounded-2xl transition-all duration-300 animate-in fade-in slide-in-from-left-3">
+                              <div className="flex items-center justify-between mx-2 mb-2 p-2 bg-zinc-900 border border-zinc-800 rounded-2xl transition-all duration-300 animate-in fade-in slide-in-from-left-3">
                                 <div className="flex items-center gap-2">
                                   {activeChatTag === "image" && (
                                     <>
-                                      <div className="w-5 h-5 rounded-md bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400">
+                                      <div className="w-5 h-5 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200">
                                         <Sparkles size={11} />
                                       </div>
                                       <div>
-                                        <span className="text-[10px] font-bold text-orange-400 uppercase tracking-wider font-sans">Fast Image Generation</span>
+                                        <span className="text-[10px] font-bold text-zinc-200 uppercase tracking-wider font-sans">Fast Image Generation</span>
                                         <span className="hidden sm:inline-block text-[8px] text-zinc-500 ml-2 font-mono">Will resolve prompt as visual asset</span>
                                       </div>
                                     </>
                                   )}
                                   {activeChatTag === "video" && (
                                     <>
-                                      <div className="w-5 h-5 rounded-md bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400">
+                                      <div className="w-5 h-5 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200">
                                         <Video size={11} />
                                       </div>
                                       <div>
-                                        <span className="text-[10px] font-bold text-rose-400 uppercase tracking-wider font-sans">Video Generation</span>
+                                        <span className="text-[10px] font-bold text-zinc-200 uppercase tracking-wider font-sans">Video Generation</span>
                                         <span className="hidden sm:inline-block text-[8px] text-zinc-500 ml-2 font-mono">Will compile prompt to cinematic video loop</span>
                                       </div>
                                     </>
@@ -8289,16 +5470,16 @@ export default function App() {
                                      animate={{ opacity: 1, y: 0, scale: 1 }}
                                      exit={{ opacity: 0, y: 8, scale: 0.95 }}
                                      transition={{ type: "spring", damping: 25, stiffness: 350 }}
-                                     className="fixed bottom-[85px] left-3 sm:left-14 z-[100] w-[250px] sm:w-[270px] bg-[#070c1f]/95 border border-[#00f3ff]/30 rounded-2xl p-2.5 backdrop-blur-2xl select-none font-sans shadow-2xl shadow-[#00f3ff]/10"
+                                     className="fixed bottom-[85px] left-3 sm:left-14 z-[100] w-[250px] sm:w-[270px] bg-zinc-900 border border-zinc-700/80 rounded-2xl p-2.5 backdrop-blur-md select-none font-sans shadow-xl text-zinc-100"
                                    >
-                                     <div className="flex items-center justify-between px-2 py-1 mb-1.5 border-b border-white/10">
+                                     <div className="flex items-center justify-between px-2 py-1 mb-1.5 border-b border-zinc-800">
                                        <div className="flex items-center gap-1.5">
-                                         <Brain size={14} className="text-[#00f3ff]" />
-                                         <span className="text-[11px] font-bold uppercase tracking-wider text-[#00f3ff]">
+                                         <Brain size={14} className="text-zinc-300" />
+                                         <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200">
                                            Thinking Mode
                                          </span>
                                        </div>
-                                       <span className="text-[9px] font-mono text-zinc-400 bg-white/5 px-1.5 py-0.5 rounded">
+                                       <span className="text-[9px] font-mono text-zinc-400 bg-zinc-800 px-1.5 py-0.5 rounded">
                                          Expert Only
                                        </span>
                                      </div>
@@ -8310,21 +5491,21 @@ export default function App() {
                                            name: "Low Thinking",
                                            desc: "Quick, concise reasoning for lighter logic",
                                            badge: "Speed",
-                                           badgeColor: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+                                           badgeColor: "text-zinc-300 bg-zinc-800 border-zinc-700",
                                          },
                                          {
                                            id: "medium",
                                            name: "Medium Thinking",
                                            desc: "Balanced depth & reasoning steps",
                                            badge: "Balanced",
-                                           badgeColor: "text-cyan-400 bg-cyan-500/10 border-cyan-500/20",
+                                           badgeColor: "text-zinc-200 bg-zinc-800 border-zinc-700",
                                          },
                                          {
                                            id: "high",
                                            name: "High Thinking",
                                            desc: "Deepest cognitive reasoning & architecture",
                                            badge: "Deep",
-                                           badgeColor: "text-purple-400 bg-purple-500/10 border-purple-500/20",
+                                           badgeColor: "text-zinc-100 bg-zinc-800 border-zinc-700",
                                          },
                                        ].map((item) => {
                                          const isSelected = expertThinkingLevel === item.id;
@@ -8338,26 +5519,26 @@ export default function App() {
                                              }}
                                              className={`flex items-start gap-2.5 w-full p-2 rounded-xl transition-all text-left cursor-pointer group active:scale-[0.98] ${
                                                isSelected
-                                                 ? "bg-[#00f3ff]/15 border border-[#00f3ff]/40 shadow-sm shadow-[#00f3ff]/20"
-                                                 : "hover:bg-white/5 border border-transparent"
+                                                 ? "bg-zinc-800 border border-zinc-600 shadow-sm"
+                                                 : "hover:bg-zinc-800/60 border border-transparent"
                                              }`}
                                            >
                                              <div
                                                className={`w-4 h-4 mt-0.5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
                                                  isSelected
-                                                   ? "border-[#00f3ff] bg-[#00f3ff]"
-                                                   : "border-white/30 group-hover:border-white/60"
+                                                   ? "border-zinc-300 bg-zinc-300"
+                                                   : "border-zinc-600 group-hover:border-zinc-400"
                                                }`}
                                              >
-                                               {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-[#040816]" />}
+                                               {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-zinc-950" />}
                                              </div>
                                              <div className="flex-1 min-w-0">
                                                <div className="flex items-center justify-between gap-1">
                                                  <span
                                                    className={`text-xs font-semibold font-sans ${
                                                      isSelected
-                                                       ? "text-[#00f3ff]"
-                                                       : "text-slate-200 group-hover:text-white"
+                                                       ? "text-white"
+                                                       : "text-zinc-300 group-hover:text-white"
                                                    }`}
                                                  >
                                                    {item.name}
@@ -8368,7 +5549,7 @@ export default function App() {
                                                    {item.badge}
                                                  </span>
                                                </div>
-                                               <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                                               <p className="text-[10px] text-zinc-400 leading-tight mt-0.5">
                                                  {item.desc}
                                                </p>
                                              </div>
@@ -8389,13 +5570,13 @@ export default function App() {
                                onDragOver={handleDragOver}
                                onDragLeave={handleDragLeave}
                                onDrop={handleDrop}
-                               className={`relative w-full liquid-glass-dock rounded-[28px] p-2 sm:p-2.5 transition-all duration-300 mb-0.5 ${isDraggingFile ? 'border-[#00f3ff] bg-[#00f3ff]/15 scale-[1.02]' : ''}`}
+                               className={`relative w-full rounded-[26px] p-2 sm:p-2.5 transition-all duration-300 mb-0.5 bg-zinc-900 border border-zinc-800 shadow-lg ${isDraggingFile ? 'border-zinc-500 bg-zinc-800 scale-[1.02]' : ''}`}
                                style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom))" }}
                              >
                                {/* Edit Mode Ribbon */}
                                {isEditingMessageId && (
-                                 <div className="flex items-center justify-between px-3 py-1.5 mb-2 bg-[#00f3ff]/10 border border-[#00f3ff]/20 rounded-xl">
-                                   <div className="flex items-center gap-2 text-[#00f3ff]">
+                                 <div className="flex items-center justify-between px-3 py-1.5 mb-2 bg-zinc-800 border border-zinc-700 rounded-xl">
+                                   <div className="flex items-center gap-2 text-zinc-200">
                                      <Edit3 size={14} />
                                      <span className="text-xs font-medium">Editing Message</span>
                                    </div>
@@ -8404,15 +5585,15 @@ export default function App() {
                                        setIsEditingMessageId(null);
                                        setInputText("");
                                      }}
-                                     className="p-1 hover:bg-[#00f3ff]/20 rounded-full transition-colors"
+                                     className="p-1 hover:bg-zinc-700 rounded-full transition-colors"
                                    >
-                                     <X size={14} className="text-[#00f3ff]" />
+                                     <X size={14} className="text-zinc-300" />
                                    </button>
                                  </div>
                                )}
                                {isDraggingFile && (
-                                 <div className="absolute inset-0 z-50 rounded-[28px] flex items-center justify-center bg-[#070c1f]/80 backdrop-blur-sm border-2 border-dashed border-[#00f3ff] pointer-events-none">
-                                   <div className="flex flex-col items-center justify-center text-[#00f3ff] pointer-events-none">
+                                 <div className="absolute inset-0 z-50 rounded-[26px] flex items-center justify-center bg-zinc-950/80 backdrop-blur-sm border-2 border-dashed border-zinc-500 pointer-events-none">
+                                   <div className="flex flex-col items-center justify-center text-zinc-300 pointer-events-none">
                                      <Paperclip size={24} className="mb-2 animate-bounce" />
                                      <span className="font-bold text-sm">Drop file to attach</span>
                                    </div>
@@ -8420,7 +5601,7 @@ export default function App() {
                                )}
                                {/* Attachment Preview Chips */}
                                {attachmentItems.length > 0 && (
-                                 <div className="flex flex-wrap gap-3 px-2 pt-1 pb-2 border-b border-white/10 mb-2 max-h-[110px] overflow-y-auto scrollbar-thin scrollbar-thumb-cyan-500/30">
+                                 <div className="flex flex-wrap gap-3 px-2 pt-1 pb-2 border-b border-zinc-800 mb-2 max-h-[110px] overflow-y-auto scrollbar-thin scrollbar-thumb-zinc-700">
                                    {attachmentItems.map((item) => {
                                      const isImg = item.type.startsWith("image/") || item.url.startsWith("data:image/");
                                      const isPdf = item.type.includes("pdf") || item.name.toLowerCase().endsWith(".pdf");
@@ -8430,7 +5611,7 @@ export default function App() {
                                          key={item.id}
                                          className="relative group animate-in fade-in zoom-in-95"
                                        >
-                                         <div className="w-14 h-14 rounded-2xl bg-black/60 border border-white/10 overflow-hidden flex items-center justify-center relative">
+                                         <div className="w-14 h-14 rounded-2xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center relative">
                                            {isImg ? (
                                              <img
                                                src={item.url}
@@ -8442,16 +5623,16 @@ export default function App() {
                                                PDF
                                              </div>
                                            ) : (
-                                             <div className="text-cyan-400">
+                                             <div className="text-zinc-300">
                                                <Paperclip size={18} />
                                              </div>
                                            )}
                                            
                                            {progress !== undefined && (
                                               <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center">
-                                                <span className="text-[9px] font-bold text-[#00f3ff] mb-1">{progress}%</span>
-                                                <div className="w-8 h-1 bg-white/20 rounded-full overflow-hidden">
-                                                  <div className="h-full bg-[#00f3ff] transition-all duration-300" style={{ width: `${progress}%` }}></div>
+                                                <span className="text-[9px] font-bold text-zinc-200 mb-1">{progress}%</span>
+                                                <div className="w-8 h-1 bg-zinc-700 rounded-full overflow-hidden">
+                                                  <div className="h-full bg-zinc-200 transition-all duration-300" style={{ width: `${progress}%` }}></div>
                                                 </div>
                                               </div>
                                            )}
@@ -8468,7 +5649,7 @@ export default function App() {
                                          <button
                                            type="button"
                                            onClick={() => removeAttachmentItem(item.id)}
-                                           className="absolute -top-2 -right-2 w-[22px] h-[22px] bg-[#1a1f36] border border-white/10 hover:bg-white/10 rounded-full flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer"
+                                           className="absolute -top-2 -right-2 w-[22px] h-[22px] bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 rounded-full flex items-center justify-center text-zinc-300 hover:text-white transition-colors cursor-pointer"
                                          >
                                            <X size={12} />
                                          </button>
@@ -8484,7 +5665,7 @@ export default function App() {
                                    <button
                                      type="button"
                                      onClick={() => cancelTranscribeRecord()}
-                                     className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 transition-all shrink-0 cursor-pointer active:scale-95"
+                                     className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 transition-all shrink-0 cursor-pointer active:scale-95"
                                      title="Cancel recording"
                                    >
                                      <X size={20} strokeWidth={2.5} />
@@ -8499,7 +5680,7 @@ export default function App() {
                                          setIsThinkingMenuOpen(false);
                                          setIsChatModeSheetOpen(false);
                                        }}
-                                       className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[#00f3ff] bg-white/5 hover:bg-[#00f3ff]/15 border border-white/10 hover:border-[#00f3ff]/40 transition-all shrink-0 cursor-pointer active:scale-95"
+                                       className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/80 transition-all shrink-0 cursor-pointer active:scale-95"
                                        title="Add attachment"
                                      >
                                        <Plus size={20} strokeWidth={2.5} />
@@ -8516,12 +5697,12 @@ export default function App() {
                                          }}
                                          className={`h-9 sm:h-10 px-2.5 rounded-full flex items-center gap-1.5 text-xs font-medium font-sans border transition-all shrink-0 cursor-pointer active:scale-95 animate-in fade-in zoom-in-95 duration-200 ${
                                            isThinkingMenuOpen
-                                             ? "text-[#00f3ff] bg-[#00f3ff]/20 border-[#00f3ff] shadow-[0_0_12px_rgba(0,243,255,0.3)]"
-                                             : "text-[#00f3ff] bg-white/5 hover:bg-[#00f3ff]/15 border-white/10 hover:border-[#00f3ff]/40"
+                                             ? "text-white bg-zinc-700 border-zinc-500 shadow-sm"
+                                             : "text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border-zinc-700"
                                          }`}
                                          title="Select Thinking Mode (Low, Medium, High)"
                                        >
-                                         <Brain size={16} className="text-[#00f3ff] shrink-0" />
+                                         <Brain size={16} className="text-zinc-300 shrink-0" />
                                          <span className="capitalize font-semibold text-[11px] sm:text-xs">
                                            {expertThinkingLevel}
                                          </span>
@@ -8549,7 +5730,7 @@ export default function App() {
                                                <div
                                                  key={i}
                                                  className={`rounded-full shrink-0 transition-all duration-75 ${
-                                                   isSpeaking ? 'bg-white w-[3.5px]' : 'bg-[#666c7a] w-[3px]'
+                                                   isSpeaking ? 'bg-white w-[3.5px]' : 'bg-zinc-500 w-[3px]'
                                                  }`}
                                                  style={{
                                                    height: `${level}px`,
@@ -8560,8 +5741,8 @@ export default function App() {
                                            })}
                                          </div>
                                        ) : (
-                                         <div className="flex items-center gap-2.5 text-slate-200 font-sans text-sm tracking-wide animate-pulse">
-                                           <Loader2 size={16} className="animate-spin text-slate-300" />
+                                         <div className="flex items-center gap-2.5 text-zinc-300 font-sans text-sm tracking-wide animate-pulse">
+                                           <Loader2 size={16} className="animate-spin text-zinc-400" />
                                            <span>Transcribing...</span>
                                          </div>
                                        )}
@@ -8574,12 +5755,12 @@ export default function App() {
                                          type="button"
                                          onClick={() => stopTranscribeRecord(false)}
                                          disabled={transcribeStatus === 'transcribing'}
-                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#282a2e] hover:bg-[#34373d] flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
                                            transcribeStatus === 'transcribing' ? 'opacity-30 pointer-events-none' : ''
                                          }`}
                                          title="Stop recording"
                                        >
-                                         <div className="w-3.5 h-3.5 bg-[#e2e8f0] rounded-[2.5px]" />
+                                         <div className="w-3.5 h-3.5 bg-zinc-200 rounded-[2.5px]" />
                                        </button>
 
                                        {/* Send Button */}
@@ -8587,8 +5768,8 @@ export default function App() {
                                          type="button"
                                          onClick={() => stopTranscribeRecord(true)}
                                          disabled={transcribeStatus === 'transcribing'}
-                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95 ${
-                                           transcribeStatus === 'transcribing' ? 'bg-[#2563eb]/40 opacity-40 pointer-events-none' : ''
+                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 hover:bg-white text-zinc-900 flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95 ${
+                                           transcribeStatus === 'transcribing' ? 'opacity-40 pointer-events-none' : ''
                                          }`}
                                          title="Stop & Send"
                                        >
@@ -8611,7 +5792,7 @@ export default function App() {
                                        }}
                                        minRows={1}
                                        maxRows={6}
-                                       className="flex-1 bg-transparent border-none outline-none resize-none text-slate-100 placeholder-slate-400 text-sm font-sans px-2.5 py-2 min-h-[36px] max-h-[160px] overflow-y-auto leading-5 scrollbar-thin scrollbar-thumb-cyan-500/20"
+                                       className="flex-1 bg-transparent border-none outline-none resize-none text-zinc-100 placeholder-zinc-500 text-sm font-sans px-2.5 py-2 min-h-[36px] max-h-[160px] overflow-y-auto leading-5 scrollbar-thin scrollbar-thumb-zinc-700"
                                      />
 
                                      {/* Right Controls */}
@@ -8625,7 +5806,7 @@ export default function App() {
                                          whileHover={{ scale: 1.05 }}
                                          whileTap={{ scale: 0.94 }}
                                          onClick={() => startTranscribeRecord()}
-                                         className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center cursor-pointer will-change-transform relative text-[#00f3ff] bg-white/5 hover:bg-[#00f3ff]/15 border border-white/10 hover:border-[#00f3ff]/40"
+                                         className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center cursor-pointer will-change-transform relative text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/80"
                                          title="Tap to speak"
                                        >
                                          <Mic size={20} strokeWidth={2} />
@@ -8643,7 +5824,7 @@ export default function App() {
                                              whileHover={{ scale: 1.05 }}
                                              whileTap={{ scale: 0.94 }}
                                              onClick={() => handleSendMessage()}
-                                             className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#00f3ff] text-[#040816] hover:bg-[#33f5ff] flex items-center justify-center cursor-pointer will-change-transform"
+                                             className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 text-zinc-950 hover:bg-white flex items-center justify-center cursor-pointer will-change-transform shadow-sm"
                                              title="Send message"
                                            >
                                              <ArrowUp size={20} strokeWidth={2.5} />
@@ -8660,7 +5841,7 @@ export default function App() {
                                              onClick={() => {
                                                setCurrentScreen("live");
                                              }}
-                                             className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[#00f3ff] bg-white/5 hover:bg-[#00f3ff]/15 border border-white/10 hover:border-[#00f3ff]/40 shrink-0 cursor-pointer will-change-transform"
+                                             className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/80 shrink-0 cursor-pointer will-change-transform"
                                              title="Engage Live Mode"
                                            >
                                              <svg viewBox="0 0 24 24" className="w-5 h-5 fill-none stroke-current" strokeWidth="2.5" strokeLinecap="round">
@@ -8691,11 +5872,11 @@ export default function App() {
                        animate="visible"
                        exit="exit"
                        transition={{ duration: 0.35, ease: "easeOut" }}
-                       className="absolute inset-0 flex flex-col pt-1.5 px-4 pb-4 overflow-hidden transform-gpu"
+                       className="absolute inset-0 flex flex-col pt-1.5 px-3 sm:px-6 md:px-8 max-w-4xl mx-auto w-full pb-4 overflow-hidden transform-gpu"
                        style={{ willChange: "transform, opacity, filter" }}
                      >
                        {/* Sub-header inside glass container */}
-                       {menuSubpage !== "index" && (
+                       {menuSubpage !== "index" && menuSubpage !== "admin-console" && (
                          <div className="flex justify-between items-center pb-2.5 shrink-0 select-none">
                           <motion.div layoutId="left-action-button-container" className="flex items-center gap-2">
                             <motion.button
@@ -8705,8 +5886,10 @@ export default function App() {
                               onClick={() => {
                                 if (menuSubpage === "memories" && memoriesSubView === "saved") {
                                   setMemoriesSubView("main");
-                                } else if (menuSubpage === "history") {
+                                } else if (menuSubpage === "history" || menuReturnTarget === "homepage") {
                                   setCurrentScreen("homepage");
+                                  setMenuSubpage("index");
+                                  setMenuReturnTarget("index");
                                 } else {
                                   navigateMenu("index");
                                 }
@@ -8722,6 +5905,7 @@ export default function App() {
                               {menuSubpage === "api" ? t("apiKeyConfig") : 
                                menuSubpage === "personalization" ? t("personalizationTitle") : 
                                menuSubpage === "memories" ? (memoriesSubView === "main" ? t("memoryTitle") : "SAVED MEMORIES") : 
+                               menuSubpage === "scheduled-tasks" ? "SCHEDULED TASKS" :
                                menuSubpage === "about" ? t("aboutTitle") : 
                                menuSubpage === "connectivity" ? t("connectivityTitle") : 
                                menuSubpage === "appearance-theme" ? t("appearanceTitle") :
@@ -8810,38 +5994,69 @@ export default function App() {
                                   const activeKey = (geminiKey || "").trim();
                                   geminiKeyRef.current = activeKey;
 
-                                  // 1. Immediately cache in localStorage
+                                  // 1. Immediately cache in user-scoped localStorage
                                   try {
+                                    const uid = auth?.currentUser?.uid || 'guest';
                                     if (activeKey) {
-                                      localStorage.setItem("jarvis_gemini_key", activeKey);
+                                      localStorage.setItem(`jarvis_gemini_key_${uid}`, activeKey);
                                     } else {
-                                      localStorage.removeItem("jarvis_gemini_key");
+                                      localStorage.removeItem(`jarvis_gemini_key_${uid}`);
                                     }
+                                    localStorage.removeItem("jarvis_gemini_key");
                                   } catch (_) {}
                                   
-                                  // 2. Sync to Cloud Firestore profile
+                                  // 2. Encrypt and save to server-only Firestore collection (user_secrets/{uid})
+                                  try {
+                                    const idToken = auth.currentUser 
+                                      ? await Promise.race([
+                                          auth.currentUser.getIdToken(),
+                                          new Promise<string>((_, reject) => setTimeout(() => reject(new Error("Token timeout")), 4000))
+                                        ]).catch(() => "")
+                                      : "";
+                                    
+                                    if (idToken) {
+                                      const controller = new AbortController();
+                                      const timeoutId = setTimeout(() => controller.abort(), 6000);
+                                      try {
+                                        const res = await fetch("/api/user-secret/gemini-key", {
+                                          method: "POST",
+                                          headers: {
+                                            "Content-Type": "application/json",
+                                            "Authorization": `Bearer ${idToken}`
+                                          },
+                                          body: JSON.stringify({ geminiKey: activeKey }),
+                                          signal: controller.signal
+                                        });
+                                        if (res.ok) {
+                                          setHasServerSavedKey(!!activeKey);
+                                        }
+                                      } finally {
+                                        clearTimeout(timeoutId);
+                                      }
+                                    }
+                                  } catch (secErr) {
+                                    console.warn("Failed to encrypt and save key to server:", secErr);
+                                  }
+
+                                  // 3. Sync to Cloud Firestore profile without plaintext keys
                                   const bKey = (gmail || "").trim() || username || auth?.currentUser?.email || auth?.currentUser?.uid || "user";
                                   try {
-                                    await syncUserProfileToCloud(bKey, {
-                                      geminiKey: activeKey,
-                                      geminiKeyPoolStr: JSON.stringify(activeKey ? [activeKey] : []),
-                                      explicitClearGeminiKey: activeKey === ""
-                                    });
+                                    await Promise.race([
+                                      syncUserProfileToCloud(bKey, {
+                                        explicitClearGeminiKey: activeKey === ""
+                                      }),
+                                      new Promise((_, reject) => setTimeout(() => reject(new Error("Cloud sync timeout")), 4000))
+                                    ]);
                                     setApiKeySaveStatus("saved");
-                                    showToast("✓ API Key successfully saved!");
+                                    showToast(activeKey ? "✓ API Key encrypted & saved securely!" : "✓ API Key cleared");
                                     setTimeout(() => {
                                       setApiKeySaveStatus("idle");
                                       navigateMenu("index");
                                     }, 400);
                                   } catch (err: any) {
-                                    console.warn("Firebase API Key update error:", err);
-                                    const errMsg = err?.message || "";
-                                    if (errMsg.includes("USER_NOT_AUTHENTICATED")) {
-                                      showToast("✓ API Key saved locally! (Sign in to sync to cloud)");
-                                    } else {
-                                      showToast("✓ API Key saved locally");
-                                    }
+                                    console.warn("Firebase API Key update notice:", err);
                                     setApiKeySaveStatus("saved");
+                                    showToast(activeKey ? "✓ API Key saved securely!" : "✓ API Key cleared");
                                     setTimeout(() => {
                                       setApiKeySaveStatus("idle");
                                       navigateMenu("index");
@@ -8922,8 +6137,6 @@ export default function App() {
                                           name: nextName,
                                           email: gmail || auth.currentUser?.email || ""
                                         },
-                                        geminiKey,
-                                        geminiKeyPoolStr: JSON.stringify(geminiKey ? [geminiKey] : []),
                                         appTheme,
                                         jarvisVolumePreset,
                                         voiceEngine,
@@ -8944,7 +6157,7 @@ export default function App() {
                                     
                                     navigateMenu("index");
                                 }}
-                                className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-[#00f3ff] text-slate-950 hover:bg-[#33f5ff] hover:scale-105 active:scale-95"
+                                className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-zinc-200 text-zinc-950 hover:bg-white hover:scale-105 active:scale-95"
                                 title="Save Profile"
                               >
                                 <Check size={16} strokeWidth={3} />
@@ -8996,7 +6209,7 @@ export default function App() {
                                   }
                                   navigateMenu("index");
                                 }}
-                                className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-[#00f3ff] text-slate-950 hover:bg-[#33f5ff] hover:scale-105 active:scale-95 "
+                                className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-zinc-200 text-zinc-950 hover:bg-white hover:scale-105 active:scale-95"
                                 title="Save Personalization"
                               >
                                 <Check size={16} strokeWidth={3} />
@@ -9007,7 +6220,7 @@ export default function App() {
                                     whileHover={{ scale: 1.08 }}
                                     whileTap={{ scale: 0.92 }}
                                     onClick={() => setIsMemoryInfoOpen(!isMemoryInfoOpen)}
-                                    className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-[#00f3ff]/20 text-[#00f3ff] hover:bg-[#00f3ff]/40 border border-[#00f3ff]/30"
+                                    className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-zinc-800 text-zinc-200 hover:bg-zinc-700 border border-zinc-700"
                                   >
                                     <Info size={16} />
                                   </motion.button>
@@ -9051,7 +6264,7 @@ export default function App() {
                                       
                                       navigateMenu("index");
                                     }}
-                                    className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-[#00f3ff] text-slate-950 hover:bg-[#33f5ff] hover:scale-105 active:scale-95"
+                                    className="w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm bg-zinc-200 text-zinc-950 hover:bg-white hover:scale-105 active:scale-95"
                                     title="Save changes"
                                   >
                                     <Check size={16} strokeWidth={3} />
@@ -9132,7 +6345,8 @@ export default function App() {
                                     {[
                                       { id: "personalization", label: t("personalizationLabel"), sub: "Adjust voice parameters and interaction accent", icon: Sliders, action: () => navigateMenu("personalization") },
                                       { id: "memories", label: t("memoryLabel"), sub: "Inject core memories, toggle persistence and facts", icon: Brain, action: () => navigateMenu("memories") },
-                                      { id: "connectivity", label: t("connectivityLabel"), sub: "Manage online cloud synchronization & active channels", icon: Globe, action: () => navigateMenu("connectivity") },
+                                      { id: "scheduled-tasks", label: "Scheduled Tasks", sub: "View and manage upcoming reminders, study times, and tasks", icon: CalendarClock, action: () => navigateMenu("scheduled-tasks") },
+                                      { id: "connectivity", label: t("connectivityLabel"), sub: "Manage Google Drive, GitHub, Notion, webhooks and tools", icon: Plug, action: () => navigateMenu("connectivity") },
                                     ].map((item, idx) => {
                                       const Icon = item.icon || Settings;
                                       return (
@@ -9144,7 +6358,7 @@ export default function App() {
                                           className="w-full text-left p-3.5 hover:bg-white/5 text-slate-100 hover:text-white transition-all cursor-pointer flex items-center justify-between group active:bg-white/5"
                                         >
                                           <div className="flex items-center gap-3">
-                                            <div className="text-[#00f3ff] group-hover:text-cyan-300 group-hover:scale-110 transition-all shrink-0 flex items-center justify-center w-6 ml-0.5">
+                                            <div className="text-zinc-400 group-hover:text-zinc-200 group-hover:scale-105 transition-all shrink-0 flex items-center justify-center w-6 ml-0.5">
                                               <Icon size={18} />
                                             </div>
                                             <div>
@@ -9172,6 +6386,9 @@ export default function App() {
                                       { id: "api", label: t("jarvisHeartLabel"), sub: "Secure Gemini API key pool & runtime parameters", icon: Lock, action: () => navigateMenu("api") },
                                       { id: "storage", label: t("storageLabel"), sub: "Manage active file backups and view database storage quota", icon: HardDrive, action: () => navigateMenu("storage") },
                                       { id: "about", label: t("aboutLabel"), sub: "Technical specifications, version logs and credits", icon: Info, action: () => navigateMenu("about") },
+                                      ...(isMasterAdmin ? [
+                                        { id: "admin-console", label: "Admin Console", sub: "User access approval, whitelist management & revoke controls", icon: ShieldCheck, action: () => navigateMenu("admin-console") }
+                                      ] : []),
                                     ].map((item, idx) => {
                                       const Icon = item.icon || Settings;
                                       return (
@@ -9183,7 +6400,7 @@ export default function App() {
                                           className="w-full text-left p-3.5 hover:bg-white/5 text-slate-100 hover:text-white transition-all cursor-pointer flex items-center justify-between group active:bg-white/5"
                                         >
                                           <div className="flex items-center gap-3">
-                                            <div className="text-[#00f3ff] group-hover:text-cyan-300 group-hover:scale-110 transition-all shrink-0 flex items-center justify-center w-6 ml-0.5">
+                                            <div className="text-zinc-400 group-hover:text-zinc-200 group-hover:scale-105 transition-all shrink-0 flex items-center justify-center w-6 ml-0.5">
                                               <Icon size={18} />
                                             </div>
                                             <div>
@@ -9202,12 +6419,12 @@ export default function App() {
                                   <h4 className="text-xs font-bold tracking-wider font-sans text-red-500/90 uppercase mb-2 ml-1">
                                     {t("terminalSessionCategory")}
                                   </h4>
-                                  <div className="bg-slate-900/35 border border-red-500/20 rounded-2xl overflow-hidden">
+                                  <div className="bg-[#18191c] border border-red-500/20 rounded-2xl overflow-hidden shadow-sm">
                                     <motion.button
                                       type="button"
                                       whileTap={{ scale: 0.98 }}
                                       onClick={() => setIsLogoutModalOpen(true)}
-                                      className="w-full text-left p-3.5 hover:bg-red-500/5 text-slate-100 hover:text-white transition-all cursor-pointer flex items-center justify-between group active:bg-red-500/10"
+                                      className="w-full text-left p-3.5 hover:bg-red-500/5 text-zinc-100 hover:text-white transition-all cursor-pointer flex items-center justify-between group active:bg-red-500/10"
                                     >
                                       <div className="flex items-center gap-3">
                                         <div className="text-red-400 group-hover:text-red-300 group-hover:scale-110 transition-all shrink-0 flex items-center justify-center w-6 ml-0.5">
@@ -9217,7 +6434,7 @@ export default function App() {
                                           <div className="text-xs font-bold font-mono tracking-wide">{t("logoutLabel")}</div>
                                         </div>
                                       </div>
-                                      <ChevronRight size={14} className="text-slate-500 group-hover:text-red-500 group-hover:translate-x-0.5 transition-all" />
+                                      <ChevronRight size={14} className="text-zinc-500 group-hover:text-red-500 group-hover:translate-x-0.5 transition-all" />
                                     </motion.button>
                                   </div>
                                 </motion.div>
@@ -9239,22 +6456,28 @@ export default function App() {
   >
     <div className="space-y-6 animate-in fade-in slide-in-from-left-4 duration-500">
         {/* Single Gemini API Key Management */}
-        <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-4 transition-all">
+        <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-4 transition-all shadow-sm">
           <div className="flex items-center justify-between">
-            <div className="text-[14px] font-bold tracking-wider font-mono text-white uppercase block">
+            <div className="text-[14px] font-bold tracking-wider font-mono text-zinc-100 uppercase block">
               <span className="flex items-center gap-2">
-                <Lock size={14} className="text-[#00f3ff]" />
+                <Lock size={14} className="text-zinc-400" />
                 Gemini API Key
               </span>
             </div>
-            <div className="flex items-center gap-1.5 text-[10px] text-cyan-400 font-mono font-bold bg-cyan-500/10 px-2.5 py-1 rounded-md border border-cyan-500/20">
-              <Cloud size={12} className="animate-pulse" />
+            <div className="flex items-center gap-1.5 text-[10px] text-zinc-300 font-mono font-bold bg-zinc-800/80 px-2.5 py-1 rounded-md border border-zinc-700/60">
+              <Cloud size={12} className="text-zinc-400" />
               <span>Cloud Synced</span>
             </div>
+            {hasServerSavedKey && (
+              <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 font-mono font-bold bg-emerald-950/40 px-2.5 py-1 rounded-md border border-emerald-800/60">
+                <ShieldCheck size={12} className="text-emerald-400" />
+                <span>Encrypted at Rest</span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">
-            <label className="text-[11px] text-slate-300 font-mono font-bold uppercase tracking-wider block">
+            <label className="text-[11px] text-zinc-300 font-mono font-bold uppercase tracking-wider block">
               Google Gemini API Key
             </label>
             <div className="relative flex items-center">
@@ -9267,21 +6490,23 @@ export default function App() {
                   geminiKeyRef.current = val;
                   setKeyTestResult(null);
                   try {
+                    const uid = auth?.currentUser?.uid || 'guest';
                     if (val.trim()) {
-                      localStorage.setItem("jarvis_gemini_key", val.trim());
+                      localStorage.setItem(`jarvis_gemini_key_${uid}`, val.trim());
                     } else {
-                      localStorage.removeItem("jarvis_gemini_key");
+                      localStorage.removeItem(`jarvis_gemini_key_${uid}`);
                     }
+                    localStorage.removeItem("jarvis_gemini_key");
                   } catch (_) {}
                 }}
-                placeholder="AIzaSy..."
-                className="w-full bg-black/45 border border-white/10 focus:border-cyan-400 focus: rounded-xl py-3 pl-4 pr-24 text-[13px] text-white font-mono outline-none transition-all"
+                placeholder={hasServerSavedKey ? "Key encrypted & active on server (enter new key to replace)" : "AIzaSy..."}
+                className="w-full bg-[#121316] border border-zinc-700/60 focus:border-zinc-500 rounded-xl py-3 pl-4 pr-24 text-[13px] text-zinc-100 font-mono outline-none transition-all placeholder:text-zinc-500"
               />
               <div className="absolute right-2 flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setShowApiKeyText(!showApiKeyText)}
-                  className="p-1.5 text-slate-400 hover:text-cyan-300 hover:bg-white/5 rounded-lg transition-colors cursor-pointer"
+                  className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
                   title={showApiKeyText ? "Hide Key" : "Show Key"}
                 >
                   {showApiKeyText ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -9293,7 +6518,7 @@ export default function App() {
                       navigator.clipboard.writeText(geminiKey);
                       showToast("API Key copied to clipboard");
                     }}
-                    className="p-1.5 text-slate-400 hover:text-cyan-300 hover:bg-white/5 rounded-lg transition-colors cursor-pointer"
+                    className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
                     title="Copy Key"
                   >
                     <Copy size={15} />
@@ -9301,9 +6526,9 @@ export default function App() {
                 )}
               </div>
             </div>
-            <p className="text-[10px] text-slate-400 font-mono flex items-center gap-1 mt-1">
-              <ShieldCheck size={12} className="text-emerald-400 shrink-0" />
-              Secure Persistence: Encrypted Google Cloud Firestore profile with instant local caching.
+            <p className="text-[10px] text-zinc-400 font-mono flex items-center gap-1 mt-1">
+              <ShieldCheck size={12} className="text-zinc-400 shrink-0" />
+              Secure Persistence: Encrypted at rest using AES-256-GCM in server user_secrets.
             </p>
           </div>
 
@@ -9322,9 +6547,13 @@ export default function App() {
                 setKeyTestResult(null);
                 const startTime = Date.now();
                 try {
+                  const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : "";
                   const res = await fetch("/api/analyze-token", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { 
+                      "Content-Type": "application/json",
+                      ...(idToken ? { "Authorization": `Bearer ${idToken}` } : {})
+                    },
                     body: JSON.stringify({ user_api_key: trimmed })
                   });
                   const elapsed = Date.now() - startTime;
@@ -9361,9 +6590,9 @@ export default function App() {
                   setIsTestingKey(false);
                 }
               }}
-              className="px-4 py-2.5 text-[11px] font-bold font-mono tracking-wider uppercase bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 text-white rounded-xl cursor-pointer flex items-center gap-2 transition-all active:scale-98 disabled:opacity-50"
+              className="px-4 py-2.5 text-[11px] font-bold font-mono tracking-wider uppercase bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded-xl cursor-pointer flex items-center gap-2 transition-all active:scale-98 disabled:opacity-50"
             >
-              <Activity size={14} className={isTestingKey ? "animate-spin text-cyan-400" : "text-emerald-400"} />
+              <Activity size={14} className={isTestingKey ? "animate-spin text-zinc-400" : "text-zinc-300"} />
               {isTestingKey ? "Testing..." : "Test Connection"}
             </button>
           </div>
@@ -9372,11 +6601,11 @@ export default function App() {
           {keyTestResult && (
             <div className={`p-3 rounded-xl border text-xs font-mono flex items-start gap-2.5 animate-in fade-in duration-300 ${
               keyTestResult.success 
-                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" 
+                ? "bg-zinc-800/80 border-zinc-700 text-zinc-200" 
                 : "bg-red-500/10 border-red-500/30 text-red-300"
             }`}>
               {keyTestResult.success ? (
-                <CheckCircle2 size={16} className="text-emerald-400 shrink-0 mt-0.5" />
+                <CheckCircle2 size={16} className="text-zinc-300 shrink-0 mt-0.5" />
               ) : (
                 <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
               )}
@@ -9392,52 +6621,51 @@ export default function App() {
         </div>
 
         {/* Live Analytics Dashboard */}
-        <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-4 relative overflow-hidden group">
-          <div className="absolute inset-0 bg-gradient-to-tr from-[#00f3ff]/10 to-transparent opacity-40 pointer-events-none" />
+        <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-4 relative overflow-hidden group shadow-sm">
           <div className="flex items-center justify-between relative z-10">
-            <div className="flex items-center gap-2 text-[14px] font-bold tracking-wider font-mono text-white uppercase filter">
-              <Activity size={18} className="text-[#00f3ff] animate-pulse drop-" />
+            <div className="flex items-center gap-2 text-[14px] font-bold tracking-wider font-mono text-zinc-100 uppercase">
+              <Activity size={18} className="text-zinc-400" />
               Live Analytics Dashboard
             </div>
-            <div className="flex items-center gap-1 text-[9px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+            <div className="flex items-center gap-1 text-[9px] font-mono text-zinc-300 bg-zinc-800/80 px-2 py-0.5 rounded border border-zinc-700/60">
+              <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
               <span>LIVE CLOUD TELEMETRY</span>
             </div>
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 font-mono relative z-10 pt-1">
-            <div className="bg-black/40 border border-white/10 rounded-xl p-4 flex flex-col items-center justify-center shadow-inner hover:border-white/20 transition-colors">
-              <span className="text-slate-500 text-[9px] font-extrabold uppercase tracking-widest">Total Requests</span>
-              <span className="text-white text-2xl font-black mt-1.5">{totalRequests || 0}</span>
+            <div className="bg-[#121316] border border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center hover:border-zinc-700 transition-colors">
+              <span className="text-zinc-400 text-[9px] font-extrabold uppercase tracking-widest">Total Requests</span>
+              <span className="text-zinc-100 text-2xl font-black mt-1.5">{totalRequests || 0}</span>
             </div>
-            <div className="bg-black/40 border border-white/10 rounded-xl p-4 flex flex-col items-center justify-center shadow-inner hover:border-emerald-500/20 transition-colors">
-              <span className="text-slate-500 text-[9px] font-extrabold uppercase tracking-widest">Success Rate</span>
-              <span className="text-emerald-400 text-2xl font-black mt-1.5 drop-">{totalRequests > 0 ? Math.round((successRequests / totalRequests) * 100) : 100}%</span>
+            <div className="bg-[#121316] border border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center hover:border-zinc-700 transition-colors">
+              <span className="text-zinc-400 text-[9px] font-extrabold uppercase tracking-widest">Success Rate</span>
+              <span className="text-zinc-200 text-2xl font-black mt-1.5">{totalRequests > 0 ? Math.round((successRequests / totalRequests) * 100) : 100}%</span>
             </div>
-            <div className="bg-black/40 border border-white/10 rounded-xl p-4 flex flex-col items-center justify-center shadow-inner hover:border-cyan-500/20 transition-colors">
-              <span className="text-slate-500 text-[9px] font-extrabold uppercase tracking-widest">Total Tokens</span>
-              <span className="text-cyan-300 text-2xl font-black mt-1.5 drop-">{totalTokens > 1000 ? (totalTokens/1000).toFixed(1)+'k' : totalTokens || 0}</span>
+            <div className="bg-[#121316] border border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center hover:border-zinc-700 transition-colors">
+              <span className="text-zinc-400 text-[9px] font-extrabold uppercase tracking-widest">Total Tokens</span>
+              <span className="text-zinc-300 text-2xl font-black mt-1.5">{totalTokens > 1000 ? (totalTokens/1000).toFixed(1)+'k' : totalTokens || 0}</span>
             </div>
-            <div className="bg-black/40 border border-white/10 rounded-xl p-4 flex flex-col items-center justify-center shadow-inner hover:border-purple-500/20 transition-colors">
-              <span className="text-slate-500 text-[9px] font-extrabold uppercase tracking-widest">Avg Latency</span>
-              <span className="text-purple-300 text-2xl font-black mt-1.5 drop-">{averageResponseTime || 0}ms</span>
+            <div className="bg-[#121316] border border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center hover:border-zinc-700 transition-colors">
+              <span className="text-zinc-400 text-[9px] font-extrabold uppercase tracking-widest">Avg Latency</span>
+              <span className="text-zinc-300 text-2xl font-black mt-1.5">{averageResponseTime || 0}ms</span>
             </div>
           </div>
 
           {/* Real-time Latency Histogram Chart */}
           <div className="pt-2 relative z-10">
-            <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono mb-2">
+            <div className="flex items-center justify-between text-[9px] text-zinc-400 font-mono mb-2">
               <span>RESPONSE TIME TELEMETRY (RECENT CALLS)</span>
               <span>{latencyHistory[latencyHistory.length - 1] || 0}ms latest</span>
             </div>
-            <div className="h-16 flex items-end justify-between gap-1.5 pt-1 px-1 bg-black/30 border border-white/5 rounded-xl">
+            <div className="h-16 flex items-end justify-between gap-1.5 pt-1 px-1 bg-[#121316] border border-zinc-800/80 rounded-xl">
               {latencyHistory.slice(-16).map((val, i) => {
                 const maxVal = Math.max(...latencyHistory, 500);
                 const heightPercent = Math.min(100, Math.max(15, Math.round((val / maxVal) * 100)));
                 return (
                   <div key={i} className="flex-1 flex flex-col items-center gap-1 group/bar h-full justify-end">
                     <div 
-                      className="w-full rounded-t-sm transition-all duration-500 bg-gradient-to-t from-cyan-500/40 to-cyan-400 hover:from-cyan-400 hover:to-cyan-200" 
+                      className="w-full rounded-t-sm transition-all duration-500 bg-gradient-to-t from-zinc-700 to-zinc-400 hover:from-zinc-500 hover:to-zinc-200" 
                       style={{ height: `${heightPercent}%` }}
                       title={`${val}ms`}
                     />
@@ -9460,16 +6688,16 @@ export default function App() {
                             initial="hidden"
                             animate="visible"
                             exit="exit"
-                            
                           >
-                            <GoogleWorkspaceDashboard
-                              token={workspaceToken}
-                              onLogin={handleGoogleSignInClick}
-                              onLogout={handleLogOut}
-                              gmail={gmail}
+                            <ConnectorsAndToolsDashboard
+                              workspaceToken={workspaceToken}
+                              onWorkspaceTokenChange={(token) => {
+                                setWorkspaceToken(token);
+                                setAccessToken(token);
+                              }}
+                              userEmail={gmail}
                               username={username}
                             />
-
                           </motion.div>
                         )}
 
@@ -9477,7 +6705,7 @@ export default function App() {
                         {menuSubpage === "personalization" && (
                           <motion.div
                             key="personalization"
-                            className="flex-1 overflow-y-auto mt-4 pr-1 scrollbar-none pb-4 transform-gpu flex flex-col space-y-4 font-sans text-[#e2e8f0]"
+                            className="flex-1 overflow-y-auto mt-4 pr-1 scrollbar-none pb-4 transform-gpu flex flex-col space-y-4 font-sans text-zinc-200"
                             style={{ willChange: "transform, opacity" }}
                             variants={pageVariants}
                             custom={pageDirection}
@@ -9488,20 +6716,20 @@ export default function App() {
                             <div className="flex-1 flex flex-col space-y-4 pb-6">
                               
                               {/* 1. Core Identity & User Context */}
-                              <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg transition-all space-y-4">
+                              <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] transition-all space-y-4 shadow-sm">
                                 <div className="flex items-center gap-3 mb-2">
-                                  <div className="w-9 h-9 rounded-xl bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center shrink-0 ">
+                                  <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0">
                                     <User size={17} />
                                   </div>
                                   <div className="flex flex-col">
-                                    <span className="text-xs font-black font-mono tracking-wider text-white uppercase">Core Identity</span>
-                                    <span className="text-[11px] font-mono text-slate-400 mt-0.5">How Jarvis knows and addresses you</span>
+                                    <span className="text-xs font-black font-mono tracking-wider text-zinc-100 uppercase">Core Identity</span>
+                                    <span className="text-[11px] font-mono text-zinc-400 mt-0.5">How Jarvis knows and addresses you</span>
                                   </div>
                                 </div>
 
                                 <div className="space-y-3">
                                   <div className="space-y-1.5">
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">Preferred Call Sign / Nickname</label>
+                                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">Preferred Call Sign / Nickname</label>
                                     <input
                                       type="text"
                                       value={nicknameMemory}
@@ -9515,12 +6743,12 @@ export default function App() {
                                         } catch (_) {}
                                       }}
                                       placeholder="e.g. Boss, Captain, Sir"
-                                      className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:bg-slate-900 transition-colors"
+                                      className="w-full bg-[#121316] border border-zinc-700/60 rounded-xl px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500 focus:bg-[#151619] transition-colors"
                                     />
                                   </div>
                                   
                                   <div className="space-y-1.5">
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">My Profession / Role</label>
+                                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">My Profession / Role</label>
                                     <input
                                       type="text"
                                       value={occupationMemory}
@@ -9534,12 +6762,12 @@ export default function App() {
                                         } catch (_) {}
                                       }}
                                       placeholder="e.g. AI Researcher, Developer, Student"
-                                      className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:bg-slate-900 transition-colors"
+                                      className="w-full bg-[#121316] border border-zinc-700/60 rounded-xl px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500 focus:bg-[#151619] transition-colors"
                                     />
                                   </div>
                                   
                                   <div className="space-y-1.5">
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">User Context (About Me)</label>
+                                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">User Context (About Me)</label>
                                     <textarea
                                       value={moreAboutUser}
                                       onChange={(e) => {
@@ -9552,26 +6780,26 @@ export default function App() {
                                         } catch (_) {}
                                       }}
                                       placeholder="Share any background, preferences, or goals for Jarvis to keep in memory..."
-                                      className="w-full h-24 resize-none bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/50 focus:bg-slate-900 transition-colors scrollbar-none"
+                                      className="w-full h-24 resize-none bg-[#121316] border border-zinc-700/60 rounded-xl px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500 focus:bg-[#151619] transition-colors scrollbar-none"
                                     />
                                   </div>
                                 </div>
                               </div>
 
                               {/* 2. Base style and tone Matrix */}
-                              <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg transition-all space-y-3">
+                              <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] transition-all space-y-3 shadow-sm">
                                 <div 
                                   onClick={() => setIsStyleToneDropdownOpen(!isStyleToneDropdownOpen)}
                                   className="flex justify-between items-center cursor-pointer select-none group"
                                 >
                                   <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center shrink-0 group-hover:scale-105 transition-all ">
+                                    <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0 group-hover:scale-105 transition-all">
                                       <Sliders size={17} />
                                     </div>
                                     <div className="flex flex-col">
                                       <div className="flex items-center gap-2">
-                                        <span className="text-xs font-black font-mono tracking-wider text-white uppercase">Base style & tone</span>
-                                        <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">
+                                        <span className="text-xs font-black font-mono tracking-wider text-zinc-100 uppercase">Base style & tone</span>
+                                        <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase bg-zinc-800 text-zinc-200 border border-zinc-700">
                                           {[
                                             { id: "Friendly", title: "Friendly" },
                                             { id: "Professional", title: "Professional" },
@@ -9581,13 +6809,13 @@ export default function App() {
                                           ].find(opt => opt.id.toLowerCase() === (baseStyleTone || "friendly").toLowerCase())?.title || baseStyleTone}
                                         </span>
                                       </div>
-                                      <span className="text-[11px] font-mono text-slate-400 mt-0.5">
+                                      <span className="text-[11px] font-mono text-zinc-400 mt-0.5">
                                         Neural conversational cadence & behavioral persona (25% Base)
                                       </span>
                                     </div>
                                   </div>
                                   <motion.div animate={{ rotate: isStyleToneDropdownOpen ? 180 : 0 }}>
-                                    <ChevronDown size={18} className="text-slate-400 group-hover:text-cyan-400 transition-colors" />
+                                    <ChevronDown size={18} className="text-zinc-400 group-hover:text-zinc-200 transition-colors" />
                                   </motion.div>
                                 </div>
 
@@ -9622,14 +6850,14 @@ export default function App() {
                                               }}
                                               className={`flex flex-col p-3 rounded-xl cursor-pointer transition-all ${
                                                 isSelected 
-                                                  ? "bg-cyan-500/15 border border-cyan-500/30 " 
-                                                  : "bg-slate-900/50 border border-slate-800 hover:bg-slate-800"
+                                                  ? "bg-zinc-800 border border-zinc-600" 
+                                                  : "bg-[#121316] border border-zinc-800 hover:bg-zinc-800/80"
                                               }`}
                                             >
-                                              <span className={`text-xs font-bold font-mono tracking-wide ${isSelected ? "text-cyan-300" : "text-slate-200"}`}>
+                                              <span className={`text-xs font-bold font-mono tracking-wide ${isSelected ? "text-zinc-100" : "text-zinc-300"}`}>
                                                 {opt.title}
                                               </span>
-                                              <span className="text-[10px] text-slate-500 mt-1 leading-snug">
+                                              <span className="text-[10px] text-zinc-400 mt-1 leading-snug">
                                                 {opt.desc}
                                               </span>
                                             </div>
@@ -9642,17 +6870,17 @@ export default function App() {
                               </div>
 
                               {/* 3. The Absolute "System Instructions" */}
-                              <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg transition-all space-y-4">
+                              <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] transition-all space-y-4 shadow-sm">
                                 <div className="flex items-center gap-3 mb-2">
-                                  <div className="w-9 h-9 rounded-xl bg-purple-500/10 border border-purple-500/30 text-purple-400 flex items-center justify-center shrink-0 ">
+                                  <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0">
                                     <Brain size={17} />
                                   </div>
                                   <div className="flex flex-col">
-                                    <span className="text-xs font-black font-mono tracking-wider text-white uppercase">System Instructions</span>
-                                    <span className="text-[11px] font-mono text-slate-400 mt-0.5">Critical Override (75% Dominance)</span>
+                                    <span className="text-xs font-black font-mono tracking-wider text-zinc-100 uppercase">System Instructions</span>
+                                    <span className="text-[11px] font-mono text-zinc-400 mt-0.5">Critical Override (75% Dominance)</span>
                                   </div>
                                 </div>
-                                <div className="text-[10px] text-slate-400 font-mono italic px-1">
+                                <div className="text-[10px] text-zinc-400 font-mono italic px-1">
                                   Define specific rules, language styles (e.g. "always speak in Bengali Tui"), or exact behaviors. Jarvis will prioritize these rules above all else.
                                 </div>
                                 <textarea
@@ -9667,7 +6895,7 @@ export default function App() {
                                     } catch (_) {}
                                   }}
                                   placeholder="Enter custom mandate rules..."
-                                  className="w-full h-32 resize-none bg-slate-950/80 border border-slate-700/50 rounded-xl px-4 py-3 text-sm text-slate-200 font-mono placeholder:text-slate-600 focus:outline-none focus:border-purple-500/50 focus:bg-slate-900 transition-colors shadow-inner"
+                                  className="w-full h-32 resize-none bg-[#121316] border border-zinc-700/60 rounded-xl px-4 py-3 text-sm text-zinc-200 font-mono placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500 focus:bg-[#151619] transition-colors"
                                 />
                               </div>
 
@@ -9689,64 +6917,64 @@ export default function App() {
 
                             {/* MAIN VIEW: MEMORY CONFIGURATION */}
                             {memoriesSubView === "main" ? (
-                              <div className="flex-1 overflow-y-auto space-y-4 pr-1 scrollbar-none py-4 font-sans text-[#e2e8f0]">
+                              <div className="flex-1 overflow-y-auto space-y-4 pr-1 scrollbar-none py-4 font-sans text-zinc-200">
                                 
                                 {/* Row 1: Manage memories */}
                                 <button
                                   type="button"
                                   onClick={() => setMemoriesSubView("saved")}
-                                  className="w-full p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg flex items-center justify-between transition-all select-none text-left cursor-pointer hover:bg-white/5 group"
+                                  className="w-full p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] flex items-center justify-between transition-all select-none text-left cursor-pointer hover:bg-[#202226] group shadow-sm"
                                 >
                                   <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center shrink-0 group-hover:scale-105 transition-all ">
+                                    <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0 group-hover:scale-105 transition-all">
                                       <Brain size={17} />
                                     </div>
                                     <div>
-                                      <span className="text-xs font-black font-mono tracking-wider text-white uppercase block">Manage Core Memories</span>
-                                      <span className="text-[11px] font-sans text-slate-400 mt-0.5">View and edit synchronized neural facts</span>
+                                      <span className="text-xs font-black font-mono tracking-wider text-zinc-100 uppercase block">Manage Core Memories</span>
+                                      <span className="text-[11px] font-sans text-zinc-400 mt-0.5">View and edit synchronized neural facts</span>
                                     </div>
                                   </div>
-                                  <ChevronRight size={18} className="text-slate-500 group-hover:text-cyan-400 transition-all" />
+                                  <ChevronRight size={18} className="text-zinc-400 group-hover:text-zinc-200 transition-all" />
                                 </button>
 
                                 {/* System Settings Wrapper */}
-                                <div className="rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg overflow-hidden divide-y divide-white/10">
+                                <div className="rounded-2xl border border-zinc-800 bg-[#18191c] overflow-hidden divide-y divide-zinc-800/80 shadow-sm">
                                   {/* Row 2: Reference saved memories switch */}
-                                  <div className="p-4 sm:p-5 flex items-center justify-between group hover:bg-white/5 transition-all cursor-pointer" onClick={() => setIsReferenceMemories(!isReferenceMemories)}>
+                                  <div className="p-4 sm:p-5 flex items-center justify-between group hover:bg-[#202226]/50 transition-all cursor-pointer" onClick={() => setIsReferenceMemories(!isReferenceMemories)}>
                                     <div className="flex flex-col pr-3">
-                                      <span className="text-xs font-bold font-mono tracking-wide text-slate-100 group-hover:text-white uppercase">Reference saved memories</span>
-                                      <span className="text-[11px] font-sans text-slate-400 mt-0.5">Allows Jarvis to fetch stored personal facts during synthesis</span>
+                                      <span className="text-xs font-bold font-mono tracking-wide text-zinc-200 group-hover:text-zinc-100 uppercase">Reference saved memories</span>
+                                      <span className="text-[11px] font-sans text-zinc-400 mt-0.5">Allows Jarvis to fetch stored personal facts during synthesis</span>
                                     </div>
                                     <button
                                       type="button"
                                       className={`relative shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                                        isReferenceMemories ? "bg-[#00f3ff] " : "bg-slate-800 border border-slate-700"
+                                        isReferenceMemories ? "bg-zinc-200" : "bg-zinc-800 border border-zinc-700"
                                       }`}
                                     >
                                       <motion.div 
                                         animate={{ x: isReferenceMemories ? 20 : 0 }}
                                         transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                                        className={`w-5 h-5 rounded-full shadow-md ${isReferenceMemories ? "bg-slate-950" : "bg-slate-400"}`} 
+                                        className={`w-5 h-5 rounded-full shadow-md ${isReferenceMemories ? "bg-zinc-950" : "bg-zinc-400"}`} 
                                       />
                                     </button>
                                   </div>
 
                                   {/* Row 3: Reference chats and files switch */}
-                                  <div className="p-4 sm:p-5 flex items-center justify-between group hover:bg-white/5 transition-all cursor-pointer" onClick={() => setIsReferenceHistory(!isReferenceHistory)}>
+                                  <div className="p-4 sm:p-5 flex items-center justify-between group hover:bg-[#202226]/50 transition-all cursor-pointer" onClick={() => setIsReferenceHistory(!isReferenceHistory)}>
                                     <div className="flex flex-col pr-3">
-                                      <span className="text-xs font-bold font-mono tracking-wide text-slate-100 group-hover:text-white uppercase">Reference chat history</span>
-                                      <span className="text-[11px] font-sans text-slate-400 mt-0.5">Contextual awareness from previous conversations</span>
+                                      <span className="text-xs font-bold font-mono tracking-wide text-zinc-200 group-hover:text-zinc-100 uppercase">Reference chat history</span>
+                                      <span className="text-[11px] font-sans text-zinc-400 mt-0.5">Contextual awareness from previous conversations</span>
                                     </div>
                                     <button
                                       type="button"
                                       className={`relative shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                                        isReferenceHistory ? "bg-[#00f3ff] " : "bg-slate-800 border border-slate-700"
+                                        isReferenceHistory ? "bg-zinc-200" : "bg-zinc-800 border border-zinc-700"
                                       }`}
                                     >
                                       <motion.div 
                                         animate={{ x: isReferenceHistory ? 20 : 0 }}
                                         transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                                        className={`w-5 h-5 rounded-full shadow-md ${isReferenceHistory ? "bg-slate-950" : "bg-slate-400"}`} 
+                                        className={`w-5 h-5 rounded-full shadow-md ${isReferenceHistory ? "bg-zinc-950" : "bg-zinc-400"}`} 
                                       />
                                     </button>
                                   </div>
@@ -9754,50 +6982,50 @@ export default function App() {
 
                                 {/* Persona Context Fields */}
                                 <div className="space-y-3">
-                                  <div className="text-xs font-black text-white uppercase tracking-wider font-mono flex items-center gap-2 ml-1">
-                                    <User size={14} className="text-[#00f3ff]" />
+                                  <div className="text-xs font-black text-zinc-100 uppercase tracking-wider font-mono flex items-center gap-2 ml-1">
+                                    <User size={14} className="text-zinc-400" />
                                     <span>Identity Context Parameters</span>
                                   </div>
                                   
-                                  <div className="rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg p-4 sm:p-5 space-y-4">
+                                  <div className="rounded-2xl border border-zinc-800 bg-[#18191c] p-4 sm:p-5 space-y-4 shadow-sm">
                                     {/* Row 4: Your nickname input */}
                                     <div className="space-y-1.5">
-                                      <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400">Preferred Designation</span>
-                                      <div className="rounded-xl border border-white/10 bg-black/40 focus-within:border-cyan-400/60 transition-all shadow-inner">
+                                      <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400">Preferred Designation</span>
+                                      <div className="rounded-xl border border-zinc-700/60 bg-[#121316] focus-within:border-zinc-500 transition-all">
                                         <input
                                           type="text"
                                           value={nicknameMemory}
                                           onChange={(e) => setNicknameMemory(e.target.value)}
                                           placeholder="e.g. Commander, Sir"
-                                          className="w-full p-3 bg-transparent border-none outline-none font-sans text-sm text-slate-100 placeholder:text-slate-600 rounded-xl"
+                                          className="w-full p-3 bg-transparent border-none outline-none font-sans text-sm text-zinc-100 placeholder:text-zinc-500 rounded-xl"
                                         />
                                       </div>
                                     </div>
 
                                     {/* Row 5: Your occupation input */}
                                     <div className="space-y-1.5">
-                                      <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400">Current Objective / Occupation</span>
-                                      <div className="rounded-xl border border-white/10 bg-black/40 focus-within:border-cyan-400/60 transition-all shadow-inner">
+                                      <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400">Current Objective / Occupation</span>
+                                      <div className="rounded-xl border border-zinc-700/60 bg-[#121316] focus-within:border-zinc-500 transition-all">
                                         <input
                                           type="text"
                                           value={occupationMemory}
                                           onChange={(e) => setOccupationMemory(e.target.value)}
                                           placeholder="e.g. Software Engineer"
-                                          className="w-full p-3 bg-transparent border-none outline-none font-sans text-sm text-slate-100 placeholder:text-slate-600 rounded-xl"
+                                          className="w-full p-3 bg-transparent border-none outline-none font-sans text-sm text-zinc-100 placeholder:text-zinc-500 rounded-xl"
                                         />
                                       </div>
                                     </div>
 
                                     {/* Row 6: More about you textarea */}
                                     <div className="space-y-1.5">
-                                      <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400">Neural Overrides (Interests/Values)</span>
-                                      <div className="rounded-xl border border-white/10 bg-black/40 focus-within:border-cyan-400/60 transition-all shadow-inner">
+                                      <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400">Neural Overrides (Interests/Values)</span>
+                                      <div className="rounded-xl border border-zinc-700/60 bg-[#121316] focus-within:border-zinc-500 transition-all">
                                         <textarea
                                           rows={4}
                                           value={moreAboutUser}
                                           onChange={(e) => setMoreAboutUser(e.target.value)}
                                           placeholder="Specific formatting or personal traits..."
-                                          className="w-full p-3 bg-transparent border-none outline-none font-sans text-sm text-slate-100 placeholder:text-slate-600 rounded-xl resize-none"
+                                          className="w-full p-3 bg-transparent border-none outline-none font-sans text-sm text-zinc-100 placeholder:text-zinc-500 rounded-xl resize-none"
                                         />
                                       </div>
                                     </div>
@@ -9806,7 +7034,7 @@ export default function App() {
                               </div>
                             ) : (
                               /* SAVED MEMORIES VIEW WITH INTEGRATED LIST & SEARCH */
-                              <div className="flex-1 flex flex-col py-4 overflow-hidden relative font-sans text-[#e2e8f0]">
+                              <div className="flex-1 flex flex-col py-4 overflow-hidden relative font-sans text-zinc-200">
                                 
                                 {/* Info Box Popup */}
                                 <AnimatePresence>
@@ -9815,13 +7043,13 @@ export default function App() {
                                       initial={{ opacity: 0, y: -8 }}
                                       animate={{ opacity: 1, y: 0, scale: 1 }}
                                       exit={{ opacity: 0, y: -10, scale: 0.98 }}
-                                      className="p-4 rounded-xl border border-cyan-500/30 bg-cyan-500/10 mb-4 select-none text-xs leading-relaxed transition-all "
+                                      className="p-4 rounded-xl border border-zinc-800 bg-[#18191c] mb-4 select-none text-xs leading-relaxed transition-all text-zinc-300 shadow-sm"
                                     >
-                                      <div className="flex items-center gap-2 mb-1.5 text-cyan-300 font-mono font-bold uppercase tracking-wider">
-                                        <Info size={14} />
+                                      <div className="flex items-center gap-2 mb-1.5 text-zinc-200 font-mono font-bold uppercase tracking-wider">
+                                        <Info size={14} className="text-zinc-400" />
                                         <span>Neural Database Logistics</span>
                                       </div>
-                                      <p className="text-cyan-100/70">
+                                      <p className="text-zinc-300/80">
                                         Jarvis accumulates memories based on explicit statements, questions, or configurations you designate. You can query, review, or erase specific memory nodes at any time.
                                       </p>
                                     </motion.div>
@@ -9830,19 +7058,19 @@ export default function App() {
 
                                 {/* Search Capsule */}
                                 <div className="mb-4 relative select-none">
-                                  <Search size={14} className="absolute left-4 top-3.5 text-slate-500" />
+                                  <Search size={14} className="absolute left-4 top-3.5 text-zinc-400" />
                                   <input
                                     type="text"
                                     value={memoriesSearchQuery}
                                     onChange={(e) => setMemoriesSearchQuery(e.target.value)}
                                     placeholder="Search memory grid..."
-                                    className="w-full pl-10 pr-12 py-3 rounded-xl text-xs font-mono outline-none transition-all bg-black/40 border border-white/10 text-slate-100 placeholder:text-slate-600 focus:border-cyan-500/50 focus:bg-white/5 shadow-inner"
+                                    className="w-full pl-10 pr-12 py-3 rounded-xl text-xs font-mono outline-none transition-all bg-[#121316] border border-zinc-700/60 text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500"
                                   />
                                   {memoriesSearchQuery && (
                                     <button
                                       type="button"
                                       onClick={() => setMemoriesSearchQuery("")}
-                                      className="absolute right-3 top-2.5 px-2 py-1 text-[10px] uppercase font-bold font-mono rounded bg-white/10 text-white hover:bg-white/20 transition-all cursor-pointer"
+                                      className="absolute right-3 top-2.5 px-2 py-1 text-[10px] uppercase font-bold font-mono rounded bg-zinc-800 text-zinc-300 hover:bg-zinc-700 transition-all cursor-pointer"
                                     >
                                       CLR
                                     </button>
@@ -9850,19 +7078,21 @@ export default function App() {
                                 </div>
 
                                 {/* Custom Inline Add Memory to test immediately */}
-                                <div className="mb-4 flex gap-2 select-none bg-slate-900/40 p-1.5 rounded-xl border border-white/10">
+                                <div className="mb-4 flex gap-2 select-none bg-[#18191c] p-1.5 rounded-xl border border-zinc-800 shadow-sm">
                                   <input
                                     type="text"
                                     placeholder="Add new manual memory node..."
                                     value={newMemoryInputText}
                                     onChange={(e) => setNewMemoryInputText(e.target.value)}
-                                    className="flex-1 px-3 py-2 bg-transparent text-xs font-sans outline-none text-slate-100 placeholder:text-slate-500"
+                                    className="flex-1 px-3 py-2 bg-transparent text-xs font-sans outline-none text-zinc-100 placeholder:text-zinc-500"
                                     onKeyDown={(e) => { if (e.key === "Enter" && newMemoryInputText.trim()) {
                                         const bKey = (gmail || "").trim() || username || auth?.currentUser?.email || auth?.currentUser?.uid || "user";
+                                        const now = new Date();
                                         const newMem = {
-                                          id: `mem-${Date.now()}`,
+                                          id: `mem-${now.getTime()}`,
                                           text: newMemoryInputText.trim(),
-                                          timestamp: new Date().toLocaleDateString()
+                                          createdAt: now.getTime(),
+                                          timestamp: formatCurrentMemoryTimestamp(now)
                                         };
                                         setJarvisMemories(prev => [newMem, ...prev]);
                                         syncJarvisMemoryToCloud(bKey, newMem).catch((err) => console.warn("Memory cloud sync:", err));
@@ -9875,17 +7105,19 @@ export default function App() {
                                     onClick={() => {
                                       if (newMemoryInputText.trim()) {
                                         const bKey = (gmail || "").trim() || username || auth?.currentUser?.email || auth?.currentUser?.uid || "user";
+                                        const now = new Date();
                                         const newMem = {
-                                          id: `mem-${Date.now()}`,
+                                          id: `mem-${now.getTime()}`,
                                           text: newMemoryInputText.trim(),
-                                          timestamp: new Date().toLocaleDateString()
+                                          createdAt: now.getTime(),
+                                          timestamp: formatCurrentMemoryTimestamp(now)
                                         };
                                         setJarvisMemories(prev => [newMem, ...prev]);
                                         syncJarvisMemoryToCloud(bKey, newMem).catch((err) => console.warn("Memory cloud sync:", err));
                                         setNewMemoryInputText("");
                                       }
                                     }}
-                                    className="px-4 py-2 text-[10px] font-black font-mono tracking-widest uppercase rounded-lg transition-all cursor-pointer bg-[#00f3ff]/10 border border-[#00f3ff]/40 text-[#00f3ff] hover:bg-[#00f3ff]/20 hover:scale-105"
+                                    className="px-4 py-2 text-[10px] font-black font-mono tracking-widest uppercase rounded-lg transition-all cursor-pointer bg-zinc-800 border border-zinc-700 text-zinc-200 hover:bg-zinc-700"
                                   >
                                     Add
                                   </button>
@@ -9899,35 +7131,54 @@ export default function App() {
                                     );
                                     if (filtered.length === 0) {
                                       return (
-                                        <div className="p-8 text-center rounded-2xl border border-dashed border-white/10 bg-white/5 select-none mt-2">
-                                          <Brain size={28} className="text-slate-600 mx-auto mb-3" />
-                                          <p className="text-[11px] font-mono text-slate-500 uppercase tracking-wide">No active memory nodes detected</p>
+                                        <div className="p-8 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 select-none mt-2">
+                                          <Brain size={28} className="text-zinc-500 mx-auto mb-3" />
+                                          <p className="text-[11px] font-mono text-zinc-400 uppercase tracking-wide">No active memory nodes detected</p>
                                         </div>
                                       );
                                     }
-                                    return filtered.map((mem) => (
-                                      <div
-                                        key={mem.id}
-                                        className="p-3 sm:p-4 rounded-xl border border-white/10 bg-slate-900/60 transition-all text-left flex justify-between items-start gap-4 group/mem-item hover:border-cyan-500/40 hover:"
-                                      >
-                                        <div>
-                                          <span className="text-xs leading-relaxed font-sans text-slate-300 block mb-1.5">{mem.text}</span>
-                                          <span className="text-[9px] font-mono text-slate-600 uppercase tracking-widest">{mem.timestamp || "Archived"}</span>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const bKey = (gmail || "").trim() || username || auth?.currentUser?.email || auth?.currentUser?.uid || "user";
-                                            setJarvisMemories(prev => prev.filter(m => m.id !== mem.id));
-                                            deleteJarvisMemoryFromCloud(bKey, mem.id).catch((err) => console.warn("Memory cloud delete:", err));
-                                          }}
-                                          className="shrink-0 opacity-100 md:opacity-0 group-hover/mem-item:opacity-100 transition-opacity p-1.5 rounded-lg border border-red-500/30 text-red-400 bg-red-500/10 hover:bg-red-500/20 hover:scale-105 cursor-pointer"
-                                          title="Purge Memory Node"
+                                    return filtered.map((mem) => {
+                                      const { date, time, full } = formatMemoryTimestamp(mem);
+                                      return (
+                                        <div
+                                          key={mem.id}
+                                          className="p-3.5 sm:p-4 rounded-xl border border-zinc-800 bg-[#18191c] transition-all text-left flex justify-between items-start gap-4 group/mem-item hover:border-zinc-700 hover:bg-[#202226]"
                                         >
-                                          <Trash2 size={13} />
-                                        </button>
-                                      </div>
-                                    ));
+                                          <div className="flex-1 min-w-0">
+                                            <span className="text-xs leading-relaxed font-sans text-zinc-200 block mb-2 break-words selection:bg-zinc-700">{mem.text}</span>
+                                            <div className="flex flex-wrap items-center gap-1.5 text-[9px] font-mono font-normal">
+                                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800/60 border border-zinc-700/50 text-zinc-400 font-normal">
+                                                <Calendar size={9.5} className="text-zinc-400 shrink-0" />
+                                                <span>{date}</span>
+                                              </span>
+                                              {time ? (
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800/60 border border-zinc-700/50 text-zinc-400 font-normal">
+                                                  <Clock size={9.5} className="text-zinc-400 shrink-0" />
+                                                  <span>{time}</span>
+                                                </span>
+                                              ) : (
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800/60 border border-zinc-700/50 text-zinc-400 font-normal">
+                                                  <Clock size={9.5} className="text-zinc-500 shrink-0" />
+                                                  <span>{full}</span>
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const bKey = (gmail || "").trim() || username || auth?.currentUser?.email || auth?.currentUser?.uid || "user";
+                                              setJarvisMemories(prev => prev.filter(m => m.id !== mem.id));
+                                              deleteJarvisMemoryFromCloud(bKey, mem.id).catch((err) => console.warn("Memory cloud delete:", err));
+                                            }}
+                                            className="shrink-0 opacity-100 md:opacity-0 group-hover/mem-item:opacity-100 transition-opacity p-1.5 rounded-lg border border-red-500/30 text-red-400 bg-red-500/10 hover:bg-red-500/20 hover:scale-105 cursor-pointer"
+                                            title="Purge Memory Node"
+                                          >
+                                            <Trash2 size={13} />
+                                          </button>
+                                        </div>
+                                      );
+                                    });
                                   })()}
                                 </div>
 
@@ -9944,7 +7195,7 @@ export default function App() {
                                         setJarvisMemories([]);
                                       }
                                     }}
-                                    className="w-full py-3.5 font-bold font-mono text-[11px] tracking-widest uppercase rounded-full transition-all cursor-pointer flex items-center justify-center gap-2 border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20  hover:"
+                                    className="w-full py-3.5 font-bold font-mono text-[11px] tracking-widest uppercase rounded-full transition-all cursor-pointer flex items-center justify-center gap-2 border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20"
                                   >
                                     <Trash2 size={14} />
                                     Delete all memories
@@ -9975,7 +7226,7 @@ export default function App() {
                                 {/* Profile photo container */}
                                 <div 
                                   onClick={() => document.getElementById("profile-manage-avatar-input")?.click()}
-                                  className="w-28 h-28 rounded-full border-2 border-white/20 bg-black/60  hover:border-cyan-400 hover: overflow-hidden flex items-center justify-center font-black text-slate-100 text-3xl uppercase cursor-pointer group transition-all"
+                                  className="w-28 h-28 rounded-full border-2 border-zinc-700 bg-zinc-900 hover:border-zinc-500 overflow-hidden flex items-center justify-center font-black text-zinc-100 text-3xl uppercase cursor-pointer group transition-all"
                                 >
                                   {avatarImage ? (
                                     <img src={avatarImage} alt="Profile Avatar" className="w-full h-full object-cover group-hover:scale-105 transition-transform" referrerPolicy="no-referrer" />
@@ -9984,11 +7235,11 @@ export default function App() {
                                   )}
                                 </div>
 
-                                {/* Dark-themed overlapping Camera button overlay as in screenshot 2 */}
+                                {/* Dark-themed overlapping Camera button overlay */}
                                 <button
                                   type="button"
                                   onClick={() => document.getElementById("profile-manage-avatar-input")?.click()}
-                                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center cursor-pointer hover:bg-cyan-500/20 active:scale-90 transition-all  focus:outline-none"
+                                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center cursor-pointer hover:bg-zinc-700 hover:text-white active:scale-90 transition-all focus:outline-none"
                                   title="Change profile photo"
                                 >
                                   <Camera size={14} />
@@ -10007,15 +7258,15 @@ export default function App() {
                               <div className="w-full space-y-6 mb-5">
                                 {/* Input field 1: Name */}
                                 <div className="relative">
-                                  <div className="border border-slate-700 focus-within:border-white/10 rounded-2xl px-4 py-3.5 bg-slate-900/30 transition-all relative">
-                                    <label className="absolute -top-2 left-4 bg-[#050c1e] px-1.5 text-[10px] font-bold text-slate-400 font-sans uppercase tracking-wider">
+                                  <div className="border border-zinc-700/70 focus-within:border-zinc-500 rounded-2xl px-4 py-3.5 bg-[#121316] transition-all relative">
+                                    <label className="absolute -top-2 left-4 bg-[#18191c] px-1.5 text-[10px] font-bold text-zinc-400 font-sans uppercase tracking-wider">
                                       Name
                                     </label>
                                     <input
                                       type="text"
                                       value={tempProfileName}
                                       onChange={(e) => setTempProfileName(e.target.value)}
-                                      className="w-full bg-transparent text-sm text-slate-100 outline-none font-sans font-medium"
+                                      className="w-full bg-transparent text-sm text-zinc-100 outline-none font-sans font-medium placeholder:text-zinc-500"
                                       placeholder="Enter professional name"
                                     />
                                   </div>
@@ -10023,22 +7274,22 @@ export default function App() {
 
                                 {/* Input field 2: Email */}
                                 <div className="relative">
-                                  <div className="border border-slate-800 rounded-2xl px-4 py-3.5 bg-slate-900/10 transition-all relative">
-                                    <label className="absolute -top-2 left-4 bg-[#050c1e] px-1.5 text-[10px] font-bold text-slate-500 font-sans uppercase tracking-wider">
+                                  <div className="border border-zinc-800 rounded-2xl px-4 py-3.5 bg-[#121316]/60 transition-all relative">
+                                    <label className="absolute -top-2 left-4 bg-[#18191c] px-1.5 text-[10px] font-bold text-zinc-500 font-sans uppercase tracking-wider">
                                       Email
                                     </label>
                                     <input
                                       type="email"
                                       value={auth.currentUser?.email || gmail || ""}
                                       readOnly
-                                      className="w-full bg-transparent text-sm text-slate-400 outline-none font-sans font-medium cursor-not-allowed"
+                                      className="w-full bg-transparent text-sm text-zinc-400 outline-none font-sans font-medium cursor-not-allowed placeholder:text-zinc-600"
                                     />
                                   </div>
                                 </div>
                               </div>
 
                               {/* Explanatory description helper */}
-                              <p className="text-xs text-slate-400 font-sans text-center px-4 mb-8 leading-relaxed">
+                              <p className="text-xs text-zinc-400 font-sans text-center px-4 mb-8 leading-relaxed">
                                 Your profile helps people recognize you.
                               </p>
 
@@ -10052,7 +7303,7 @@ export default function App() {
                         {menuSubpage === "appearance-theme" && (
                           <motion.div
                             key="appearance-theme"
-                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-sans text-[#e2e8f0] transform-gpu flex flex-col"
+                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-sans text-zinc-200 transform-gpu flex flex-col"
                             style={{ willChange: "transform, opacity" }}
                             variants={pageVariants}
                             custom={pageDirection}
@@ -10060,14 +7311,14 @@ export default function App() {
                             animate="visible"
                             exit="exit"
                           >
-                            <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-4">
+                            <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-4">
                               <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-xl bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center shrink-0 ">
+                                <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0">
                                   <Palette size={17} />
                                 </div>
                                 <div>
                                   <div className="text-xs font-black font-mono tracking-wider text-white uppercase block">System Skin & Aesthetics</div>
-                                  <div className="text-[11px] font-sans text-slate-400 mt-0.5">Select the OS environment skin and styling</div>
+                                  <div className="text-[11px] font-sans text-zinc-400 mt-0.5">Select the OS environment skin and styling</div>
                                 </div>
                               </div>
 
@@ -10089,22 +7340,22 @@ export default function App() {
                                       }}
                                       className={`w-full text-left p-3.5 rounded-xl border transition-all flex items-center justify-between group cursor-pointer ${
                                         isActive 
-                                          ? "bg-cyan-500/15 border-cyan-400/50 text-cyan-300 " 
-                                          : "bg-black/25 border-white/5 hover:bg-white/5 hover:border-white/15 text-slate-300"
+                                          ? "bg-zinc-800/90 border-zinc-600 text-zinc-100 shadow-sm" 
+                                          : "bg-zinc-900/60 border-zinc-800 hover:bg-zinc-800/60 hover:border-zinc-700 text-zinc-300"
                                       }`}
                                     >
                                       <div className="flex gap-3">
-                                        <div className="w-10 h-10 rounded-lg flex items-center justify-center border border-white/15 bg-slate-950/55 relative overflow-hidden shrink-0 shadow-inner">
+                                        <div className="w-10 h-10 rounded-lg flex items-center justify-center border border-zinc-700 bg-zinc-950/60 relative overflow-hidden shrink-0 shadow-inner">
                                           <div className={`absolute top-0 left-0 w-1/2 h-full ${t.colors[0]}`} />
                                           <div className={`absolute top-0 right-0 w-1/2 h-full ${t.colors[1]}`} />
                                         </div>
                                         <div>
-                                          <div className="text-xs font-bold uppercase tracking-wider font-mono text-white group-hover:text-cyan-300 transition-colors">{t.name}</div>
-                                          <div className={`text-[10px] leading-normal mt-0.5 ${isActive ? "text-cyan-200/80" : "text-slate-400"}`}>{t.desc}</div>
+                                          <div className="text-xs font-bold uppercase tracking-wider font-mono text-white group-hover:text-zinc-200 transition-colors">{t.name}</div>
+                                          <div className={`text-[10px] leading-normal mt-0.5 ${isActive ? "text-zinc-300" : "text-zinc-400"}`}>{t.desc}</div>
                                         </div>
                                       </div>
                                       <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ml-2 ${
-                                        isActive ? "border-transparent bg-[#00f3ff] text-slate-950" : "border-slate-700 bg-transparent"
+                                        isActive ? "border-transparent bg-zinc-200 text-zinc-950" : "border-zinc-700 bg-transparent"
                                       }`}>
                                         {isActive && <Check size={12} strokeWidth={3} />}
                                       </div>
@@ -10121,7 +7372,7 @@ export default function App() {
                         {menuSubpage === "button-color" && (
                           <motion.div
                             key="button-color"
-                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-sans text-[#e2e8f0] transform-gpu flex flex-col"
+                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-sans text-zinc-200 transform-gpu flex flex-col"
                             style={{ willChange: "transform, opacity" }}
                             variants={pageVariants}
                             custom={pageDirection}
@@ -10129,14 +7380,14 @@ export default function App() {
                             animate="visible"
                             exit="exit"
                           >
-                            <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-4">
+                            <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-4">
                               <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-xl bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center shrink-0 ">
+                                <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0">
                                   <Sparkles size={17} />
                                 </div>
                                 <div>
                                   <div className="text-xs font-black font-mono tracking-wider text-white uppercase block">Interface Accent Color</div>
-                                  <div className="text-[11px] font-sans text-slate-400 mt-0.5">Customize UI accents</div>
+                                  <div className="text-[11px] font-sans text-zinc-400 mt-0.5">Customize UI accents</div>
                                 </div>
                               </div>
 
@@ -10162,24 +7413,24 @@ export default function App() {
                                       }}
                                       className={`p-3 sm:p-4 rounded-xl border flex flex-col items-center gap-3 transition-all cursor-pointer group ${
                                         isSelected 
-                                          ? "bg-black/5" 
-                                          : "bg-black/25 border-white/5 hover:bg-white/5 hover:border-white/15"
+                                          ? "bg-zinc-800/80 border-zinc-500" 
+                                          : "bg-zinc-900/60 border-zinc-800 hover:bg-zinc-800/60 hover:border-zinc-700"
                                       }`}
                                       style={{
                                         borderColor: isSelected ? color.colorHex : undefined,
-                                        boxShadow: isSelected ? `0 0 15px ${color.colorHex}22` : undefined,
+                                        boxShadow: isSelected ? `0 0 12px ${color.colorHex}22` : undefined,
                                         backgroundColor: isSelected ? `${color.colorHex}15` : undefined
                                       }}
                                     >
                                       <div 
-                                        className="w-8 h-8 rounded-full relative flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform duration-300"
+                                        className="w-8 h-8 rounded-full relative flex items-center justify-center shadow-md group-hover:scale-110 transition-transform duration-300"
                                         style={{ backgroundColor: color.colorHex }}
                                       >
                                         {isSelected && <Check size={14} style={{ color: appTheme === "slate" ? '#ffffff' : '#000000' }} className="font-black relative z-10" strokeWidth={4} />}
                                       </div>
                                       <div 
                                         className="text-[10px] font-bold uppercase tracking-wider font-mono"
-                                        style={{ color: isSelected ? color.colorHex : 'var(--text-muted)' }}
+                                        style={{ color: isSelected ? color.colorHex : '#a1a1aa' }}
                                       >
                                         {color.name}
                                       </div>
@@ -10196,7 +7447,7 @@ export default function App() {
                         {menuSubpage === "general" && (
                           <motion.div
                             key="general"
-                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 text-[#e2e8f0] transform-gpu flex flex-col font-sans"
+                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 text-zinc-200 transform-gpu flex flex-col font-sans"
                             style={{ willChange: "transform, opacity" }}
                             variants={pageVariants}
                             custom={pageDirection}
@@ -10206,24 +7457,24 @@ export default function App() {
                           >
                             <div className="flex flex-col gap-4 font-sans px-1">
                               {/* Language Settings Card */}
-                              <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg transition-all">
+                              <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] transition-all">
                                 <button
                                   type="button"
                                   onClick={() => setIsGeneralLangExpanded(!isGeneralLangExpanded)}
                                   className="w-full text-left flex justify-between items-center outline-none cursor-pointer group"
                                 >
                                   <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-xl bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center shrink-0 group-hover:scale-105 transition-all ">
+                                    <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0 group-hover:scale-105 transition-all">
                                       <Globe size={17} />
                                     </div>
                                     <div className="space-y-0.5">
-                                      <span className="text-xs font-black text-white uppercase tracking-wider font-mono group-hover:text-cyan-300 transition-colors">{t("languageLabel")}</span>
-                                      <span className="text-[11px] text-slate-400 font-sans block">{textLanguage}</span>
+                                      <span className="text-xs font-black text-white uppercase tracking-wider font-mono group-hover:text-zinc-200 transition-colors">{t("languageLabel")}</span>
+                                      <span className="text-[11px] text-zinc-400 font-sans block">{textLanguage}</span>
                                     </div>
                                   </div>
                                   <ChevronRight 
                                     size={16} 
-                                    className={`text-slate-500 transition-transform duration-200 ${isGeneralLangExpanded ? "rotate-90 text-cyan-400" : "group-hover:text-white group-hover:translate-x-0.5"}`} 
+                                    className={`text-zinc-500 transition-transform duration-200 ${isGeneralLangExpanded ? "rotate-90 text-zinc-200" : "group-hover:text-white group-hover:translate-x-0.5"}`} 
                                   />
                                 </button>
                                 
@@ -10233,7 +7484,7 @@ export default function App() {
                                       initial={{ opacity: 0, height: 0 }}
                                       animate={{ opacity: 1, height: "auto" }}
                                       exit={{ opacity: 0, height: 0 }}
-                                      className="mt-4 pt-3 border-t border-white/10 space-y-1.5 overflow-hidden"
+                                      className="mt-4 pt-3 border-t border-zinc-800 space-y-1.5 overflow-hidden"
                                     >
                                       {(["English", "Hindi", "Bengali", "Benglish", "Mix"] as const).map((lang) => {
                                         const isSelected = textLanguage === lang;
@@ -10251,13 +7502,13 @@ export default function App() {
                                             }}
                                             className={`w-full flex justify-between items-center py-3 px-4 rounded-xl transition-all cursor-pointer ${
                                               isSelected 
-                                                ? "bg-cyan-500/15 text-cyan-300 border border-cyan-400/50 " 
-                                                : "hover:bg-white/5 hover:border-white/10 text-slate-300 border border-transparent"
+                                                ? "bg-zinc-800 text-zinc-100 border border-zinc-600 shadow-sm" 
+                                                : "hover:bg-zinc-800/50 hover:border-zinc-700 text-zinc-300 border border-transparent"
                                             }`}
                                           >
                                             <span className="text-xs font-bold font-mono tracking-wide uppercase">{lang}</span>
                                             {isSelected && (
-                                              <div className="w-5 h-5 rounded-full bg-[#00f3ff] text-slate-950 flex items-center justify-center">
+                                              <div className="w-5 h-5 rounded-full bg-zinc-200 text-zinc-950 flex items-center justify-center">
                                                 <Check size={12} strokeWidth={3} />
                                               </div>
                                             )}
@@ -10270,29 +7521,29 @@ export default function App() {
                               </div>
 
                               {/* Section Title */}
-                              <div className="text-[10px] uppercase tracking-widest text-slate-500 font-mono font-bold px-1 mt-2">
+                              <div className="text-[10px] uppercase tracking-widest text-zinc-500 font-mono font-bold px-1 mt-2">
                                 Automatic Operations & Toggles
                               </div>
 
-                              <div className="rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg overflow-hidden divide-y divide-white/10">
+                              <div className="rounded-2xl border border-zinc-800 bg-[#18191c] overflow-hidden divide-y divide-zinc-800">
                                 {/* Web Search Card & Description */}
-                                <div className="p-4 sm:p-5 hover:bg-white/5 transition-all group flex flex-col gap-1 cursor-pointer" onClick={() => setWebSearchEnabled(!webSearchEnabled)}>
+                                <div className="p-4 sm:p-5 hover:bg-zinc-800/40 transition-all group flex flex-col gap-1 cursor-pointer" onClick={() => setWebSearchEnabled(!webSearchEnabled)}>
                                   <div className="flex justify-between items-center">
-                                    <span className="text-xs font-bold text-slate-100 font-mono uppercase tracking-wide group-hover:text-white">{t("webSearchLabel")}</span>
+                                    <span className="text-xs font-bold text-zinc-100 font-mono uppercase tracking-wide group-hover:text-white">{t("webSearchLabel")}</span>
                                     <button
                                       type="button"
                                       className={`relative shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                                        webSearchEnabled ? "bg-[#00f3ff] " : "bg-slate-800 border border-slate-700"
+                                        webSearchEnabled ? "bg-zinc-200" : "bg-zinc-800 border border-zinc-700"
                                       }`}
                                     >
                                       <motion.div 
                                         animate={{ x: webSearchEnabled ? 20 : 0 }}
                                         transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                                        className={`w-5 h-5 rounded-full shadow-md ${webSearchEnabled ? "bg-slate-950" : "bg-slate-400"}`} 
+                                        className={`w-5 h-5 rounded-full shadow-md ${webSearchEnabled ? "bg-zinc-950" : "bg-zinc-400"}`} 
                                       />
                                     </button>
                                   </div>
-                                  <p className="text-[11px] text-slate-400 leading-normal pr-12">
+                                  <p className="text-[11px] text-zinc-400 leading-normal pr-12">
                                     {t("searchWebDesc")}
                                   </p>
                                 </div>
@@ -10306,7 +7557,7 @@ export default function App() {
                         {menuSubpage === "voice" && (
                           <motion.div
                             key="voice"
-                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 text-[#e2e8f0] transform-gpu flex flex-col"
+                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 text-zinc-200 transform-gpu flex flex-col"
                             style={{ willChange: "transform, opacity" }}
                             variants={pageVariants}
                             custom={pageDirection}
@@ -10316,10 +7567,10 @@ export default function App() {
                           >
                             <div className="flex flex-col gap-4 font-sans px-1">
                               {/* 1. Live AI Voice Persona */}
-                              <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-4 transition-all">
+                              <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-4 transition-all">
                                 <div>
                                   <span className="text-[14px] font-bold tracking-wider font-mono text-white uppercase block mb-1">Live Voice Persona</span>
-                                  <span className="text-xs text-slate-400 block font-sans">Select the vocal identity JARVIS uses during real-time Live Voice conversation.</span>
+                                  <span className="text-xs text-zinc-400 block font-sans">Select the vocal identity JARVIS uses during real-time Live Voice conversation.</span>
                                 </div>
 
                                 <div className="space-y-2">
@@ -10342,13 +7593,13 @@ export default function App() {
                                           }
                                         }}
                                         className={`w-full flex justify-between items-center text-left py-3 px-4 rounded-xl transition-all cursor-pointer border ${
-                                          isSelected ? "bg-cyan-500/15 text-cyan-300 border-cyan-400/50" : "hover:bg-white/5 text-slate-300 border-transparent hover:border-white/10"
+                                          isSelected ? "bg-zinc-800 text-zinc-100 border-zinc-600 shadow-sm" : "hover:bg-zinc-800/50 text-zinc-300 border-transparent hover:border-zinc-700"
                                         }`}
                                       >
                                         <div className="space-y-0.5 max-w-[75%]">
                                           <div className="flex items-center gap-2">
                                             <span className="text-xs font-bold uppercase tracking-wider font-mono">{v.label}</span>
-                                            <span className="text-[10px] text-slate-400 font-mono">({v.tag})</span>
+                                            <span className="text-[10px] text-zinc-400 font-mono">({v.tag})</span>
                                           </div>
                                         </div>
                                         <div className="flex items-center gap-3 shrink-0">
@@ -10360,18 +7611,18 @@ export default function App() {
                                             }}
                                             className={`p-2 rounded-lg border transition-all ${
                                               previewVoiceId === v.id
-                                                ? "bg-cyan-500/20 border-cyan-400 text-cyan-400"
-                                                : "bg-black/30 border-white/10 text-slate-400 hover:text-white hover:border-white/20 hover:bg-white/5"
+                                                ? "bg-zinc-700 border-zinc-500 text-zinc-100"
+                                                : "bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-white hover:border-zinc-600 hover:bg-zinc-800"
                                             }`}
                                             title={previewVoiceId === v.id ? "Stop preview" : "Listen to preview"}
                                           >
                                             {previewVoiceId === v.id ? (
-                                              <Pause size={12} className="text-cyan-400 animate-pulse" />
+                                              <Pause size={12} className="text-zinc-200 animate-pulse" />
                                             ) : (
                                               <Play size={12} fill="currentColor" className="opacity-80" />
                                             )}
                                           </button>
-                                          {isSelected && <Check size={14} className="text-cyan-400" />}
+                                          {isSelected && <Check size={14} className="text-zinc-200" />}
                                         </div>
                                       </div>
                                     );
@@ -10380,11 +7631,11 @@ export default function App() {
                               </div>
 
                               {/* 2. Live Vocal Language Profile */}
-                              <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-4 transition-all">
+                              <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-4 transition-all">
                                 <div className="flex justify-between items-center">
                                   <div>
                                     <span className="text-[14px] font-bold tracking-wider font-mono text-white uppercase block mb-1">Live Vocal Language Profile</span>
-                                    <span className="text-xs text-slate-400 block font-sans">Configure regional speech interpretation and response language for Live Voice.</span>
+                                    <span className="text-xs text-zinc-400 block font-sans">Configure regional speech interpretation and response language for Live Voice.</span>
                                   </div>
                                 </div>
                                 <div className="relative">
@@ -10399,15 +7650,15 @@ export default function App() {
                                         syncUserProfileToCloud(bKey, { voiceLanguage: lang }).catch(() => {});
                                       }
                                     }}
-                                    className="w-full bg-black/45 border border-white/10 hover:border-white/25 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-cyan-400 cursor-pointer transition-all appearance-none font-sans font-medium"
+                                    className="w-full bg-zinc-900 border border-zinc-700 hover:border-zinc-600 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-zinc-500 cursor-pointer transition-all appearance-none font-sans font-medium"
                                   >
-                                    <option value="English" className="bg-[#030816] text-white">English (UK/US Global Standard)</option>
-                                    <option value="Bengali" className="bg-[#030816] text-white">Bengali (বাংলা - India/Bangladesh)</option>
-                                    <option value="Hindi" className="bg-[#030816] text-white">Hindi (हिन्दी - India)</option>
-                                    <option value="Benglish" className="bg-[#030816] text-white">Benglish (Bangla script written in English alphabet)</option>
-                                    <option value="Mix" className="bg-[#030816] text-white">Multilingual Auto-Match (Dynamic Script)</option>
+                                    <option value="English" className="bg-zinc-900 text-white">English (UK/US Global Standard)</option>
+                                    <option value="Bengali" className="bg-zinc-900 text-white">Bengali (বাংলা - India/Bangladesh)</option>
+                                    <option value="Hindi" className="bg-zinc-900 text-white">Hindi (हिन्दी - India)</option>
+                                    <option value="Benglish" className="bg-zinc-900 text-white">Benglish (Bangla script written in English alphabet)</option>
+                                    <option value="Mix" className="bg-zinc-900 text-white">Multilingual Auto-Match (Dynamic Script)</option>
                                   </select>
-                                  <div className="absolute inset-y-0 right-4 flex items-center pointer-events-none text-slate-400">
+                                  <div className="absolute inset-y-0 right-4 flex items-center pointer-events-none text-zinc-400">
                                     <ChevronDown size={14} />
                                   </div>
                                 </div>
@@ -10419,35 +7670,32 @@ export default function App() {
                         {menuSubpage === "storage" && (
                           <motion.div
                             key="storage"
-                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-mono text-[#e2e8f0] transform-gpu flex flex-col"
+                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-mono text-zinc-200 transform-gpu flex flex-col"
                             style={{ willChange: "transform, opacity" }}
                             variants={pageVariants}
                             custom={pageDirection}
                             initial="hidden"
                             animate="visible"
                             exit="exit"
-                            
                           >
-
-
-                            <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-5">
+                            <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-5">
                               <div>
                                 <h3 className="text-sm font-black text-white uppercase tracking-wider mb-2 font-mono flex items-center gap-2">
-                                  <div className="w-8 h-8 rounded-xl bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center shrink-0 ">
+                                  <div className="w-8 h-8 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center shrink-0">
                                     <HardDrive size={16} />
                                   </div>
                                   Database Storage Overview
                                 </h3>
-                                <p className="text-slate-400 text-[11px] leading-relaxed font-sans">
+                                <p className="text-zinc-400 text-[11px] leading-relaxed font-sans">
                                   Manage active client caching layers, view Firestore cloud storage limits, and manage manual synchronizations.
                                 </p>
                               </div>
 
                               {/* Cloud Storage quota visual */}
-                              <div className="p-4 bg-black/30 border border-white/10 rounded-xl space-y-3.5 shadow-inner">
+                              <div className="p-4 bg-zinc-950/60 border border-zinc-800 rounded-xl space-y-3.5 shadow-inner">
                                 <div className="flex justify-between items-center">
-                                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">Cloud Data Usage</span>
-                                  <span className="text-cyan-300 font-bold text-[10px] font-mono">
+                                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">Cloud Data Usage</span>
+                                  <span className="text-zinc-200 font-bold text-[10px] font-mono">
                                     {(() => {
                                       let bytes = 0;
                                       try {
@@ -10460,10 +7708,10 @@ export default function App() {
                                     })()}
                                   </span>
                                 </div>
-                                <div className="w-full bg-slate-900 rounded-full h-2.5 overflow-hidden border border-white/10 shadow-inner">
-                                  <div className="bg-gradient-to-r from-[#00f3ff] to-cyan-400 h-full rounded-full " style={{ width: `${Math.min(100, Math.max(0.1, ((JSON.stringify(chatHistoryItems).length + JSON.stringify(jarvisMemories).length + 1500) / (5120 * 1024 * 1024)) * 100))}%` }} />
+                                <div className="w-full bg-zinc-900 rounded-full h-2.5 overflow-hidden border border-zinc-800 shadow-inner">
+                                  <div className="bg-gradient-to-r from-zinc-400 to-zinc-200 h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0.1, ((JSON.stringify(chatHistoryItems).length + JSON.stringify(jarvisMemories).length + 1500) / (5120 * 1024 * 1024)) * 100))}%` }} />
                                 </div>
-                                <div className="flex justify-between text-[9px] text-slate-500 font-semibold uppercase font-mono">
+                                <div className="flex justify-between text-[9px] text-zinc-500 font-semibold uppercase font-mono">
                                   <span>
                                     {(() => {
                                       let bytes = 0;
@@ -10490,29 +7738,29 @@ export default function App() {
                               </div>
 
                               {/* Storage stats */}
-                              <div className="p-4 bg-black/30 border border-white/10 rounded-xl divide-y divide-white/10 space-y-2 text-[10.5px] shadow-inner font-sans">
+                              <div className="p-4 bg-zinc-950/60 border border-zinc-800 rounded-xl divide-y divide-zinc-800 space-y-2 text-[10.5px] shadow-inner font-sans">
                                 <div className="flex justify-between pb-2 items-center">
-                                  <span className="text-slate-400 uppercase font-bold text-[9px] tracking-wider font-mono">Active Database:</span>
-                                  <span className="text-white font-bold bg-white/10 px-2 py-0.5 rounded-md border border-white/10">Cloud Firestore DB</span>
+                                  <span className="text-zinc-400 uppercase font-bold text-[9px] tracking-wider font-mono">Active Database:</span>
+                                  <span className="text-zinc-200 font-bold bg-zinc-800 px-2 py-0.5 rounded-md border border-zinc-700">Cloud Firestore DB</span>
                                 </div>
                                 <div className="flex justify-between py-2 items-center">
-                                  <span className="text-slate-400 uppercase font-bold text-[9px] tracking-wider font-mono">Offline Cache:</span>
+                                  <span className="text-zinc-400 uppercase font-bold text-[9px] tracking-wider font-mono">Offline Cache:</span>
                                   <span className="text-emerald-400 font-bold uppercase flex items-center gap-1.5 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse " /> Active (Local)
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> Active (Local)
                                   </span>
                                 </div>
                                 <div className="flex justify-between py-2 items-center">
-                                  <span className="text-slate-400 uppercase font-bold text-[9px] tracking-wider font-mono">Last Backup Sync:</span>
-                                  <span className="text-cyan-300 font-bold text-[10px]">Just now</span>
+                                  <span className="text-zinc-400 uppercase font-bold text-[9px] tracking-wider font-mono">Last Backup Sync:</span>
+                                  <span className="text-zinc-200 font-bold text-[10px]">Just now</span>
                                 </div>
                               </div>
 
 
                               {/* Cloud Storage File Explorer */}
-                              <div className="p-4 bg-black/30 border border-white/10 rounded-xl space-y-3.5 shadow-inner">
-                                <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center justify-between font-mono">
+                              <div className="p-4 bg-zinc-950/60 border border-zinc-800 rounded-xl space-y-3.5 shadow-inner">
+                                <h4 className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-2 flex items-center justify-between font-mono">
                                   <span>Cloud Uploads & Generated Media</span>
-                                  <span className="text-white flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[#00f3ff] animate-pulse " /> Live DB</span>
+                                  <span className="text-zinc-200 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> Live DB</span>
                                 </h4>
                                 <div className="space-y-4 max-h-[320px] overflow-y-auto pr-1 jarvis-scrollbar">
                                   {(() => {
@@ -10541,28 +7789,25 @@ export default function App() {
                                     
                                     if (allImages.length === 0 && allDocs.length === 0) {
                                       return (
-                                        <div className="py-6 text-center text-slate-500 text-[10px] uppercase font-bold font-mono border border-dashed border-white/10 rounded-xl">
+                                        <div className="py-6 text-center text-zinc-500 text-[10px] uppercase font-bold font-mono border border-dashed border-zinc-800 rounded-xl">
                                           No files uploaded yet
                                         </div>
                                       );
                                     }
-                                    
-                                    
 
-
-return (
+                                    return (
                                       <div className="space-y-4 font-sans">
                                         {/* Images Section */}
                                         {allImages.length > 0 && (
                                           <div>
-                                            <h5 className="text-[9px] text-slate-400 uppercase font-bold mb-2 tracking-wider font-mono">Photos & Images ({allImages.length})</h5>
+                                            <h5 className="text-[9px] text-zinc-400 uppercase font-bold mb-2 tracking-wider font-mono">Photos & Images ({allImages.length})</h5>
                                             <div className="grid grid-cols-3 gap-2">
                                               {allImages.reverse().map((file, i) => (
-                                                <div key={`img-${file.id}-${i}`} className="relative group cursor-pointer aspect-square rounded-lg overflow-hidden border border-white/10 hover:border-cyan-500/50 hover: transition-all bg-slate-900" onClick={() => window.open(file.url, '_blank')}>
+                                                <div key={`img-${file.id}-${i}`} className="relative group cursor-pointer aspect-square rounded-lg overflow-hidden border border-zinc-800 hover:border-zinc-600 transition-all bg-zinc-900" onClick={() => window.open(file.url, '_blank')}>
                                                   <img src={file.url} alt="upload" className="w-full h-full object-cover opacity-80 group-hover:opacity-100 group-hover:scale-110 transition-all duration-300" />
                                                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-2">
-                                                    <span className="text-[8px] text-cyan-300 font-bold uppercase truncate tracking-wider font-mono">{file.sender === 'jarvis' ? 'Generated' : 'Uploaded'}</span>
-                                                    <span className="text-[7.5px] text-slate-300 font-mono">{((file.url?.length || 0) / 1024).toFixed(1)} KB</span>
+                                                    <span className="text-[8px] text-zinc-200 font-bold uppercase truncate tracking-wider font-mono">{file.sender === 'jarvis' ? 'Generated' : 'Uploaded'}</span>
+                                                    <span className="text-[7.5px] text-zinc-400 font-mono">{((file.url?.length || 0) / 1024).toFixed(1)} KB</span>
                                                   </div>
                                                 </div>
                                               ))}
@@ -10572,20 +7817,20 @@ return (
                                         
                                         {/* Documents Section */}
                                         {allDocs.length > 0 && (
-                                          <div className="pt-3 border-t border-white/10">
-                                            <h5 className="text-[9px] text-slate-400 uppercase font-bold mb-2 tracking-wider font-mono">Documents & Files ({allDocs.length})</h5>
+                                          <div className="pt-3 border-t border-zinc-800">
+                                            <h5 className="text-[9px] text-zinc-400 uppercase font-bold mb-2 tracking-wider font-mono">Documents & Files ({allDocs.length})</h5>
                                             <div className="space-y-2">
                                               {allDocs.reverse().map((file, i) => (
-                                                <div key={`doc-${file.id}-${i}`} className="flex items-center gap-3 p-3 rounded-xl bg-black/40 border border-white/10 hover:border-cyan-500/30 hover:bg-white/5 transition-all cursor-pointer group shadow-sm" onClick={() => window.open(file.url, '_blank')}>
-                                                  <div className="w-9 h-9 shrink-0 rounded-lg bg-white/5 flex items-center justify-center border border-white/10 group-hover:bg-cyan-500/10 group-hover:border-cyan-500/30 transition-colors">
-                                                    <FileText className="w-4 h-4 text-slate-400 group-hover:text-cyan-400 transition-colors" />
+                                                <div key={`doc-${file.id}-${i}`} className="flex items-center gap-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/40 transition-all cursor-pointer group shadow-sm" onClick={() => window.open(file.url, '_blank')}>
+                                                  <div className="w-9 h-9 shrink-0 rounded-lg bg-zinc-800 flex items-center justify-center border border-zinc-700 group-hover:bg-zinc-750 group-hover:border-zinc-600 transition-colors">
+                                                    <FileText className="w-4 h-4 text-zinc-400 group-hover:text-zinc-200 transition-colors" />
                                                   </div>
                                                   <div className="flex-1 min-w-0">
-                                                    <div className="text-[11px] text-slate-200 font-bold truncate group-hover:text-white transition-colors">
+                                                    <div className="text-[11px] text-zinc-200 font-bold truncate group-hover:text-white transition-colors">
                                                       Document File
                                                     </div>
-                                                    <div className="text-[9.5px] text-slate-500 flex gap-2 font-mono mt-0.5">
-                                                      <span className="uppercase text-cyan-500/80 font-bold">{file.type.split('/')[1] || 'FILE'}</span>
+                                                    <div className="text-[9.5px] text-zinc-500 flex gap-2 font-mono mt-0.5">
+                                                      <span className="uppercase text-zinc-400 font-bold">{file.type.split('/')[1] || 'FILE'}</span>
                                                       <span>•</span>
                                                       <span>{((file.url?.length || 0) / 1024).toFixed(1)} KB</span>
                                                     </div>
@@ -10614,7 +7859,7 @@ return (
                                         backupEnabled,
                                         avatarInitials,
                                         avatarImage,
-                                                                                jarvisTone,
+                                        jarvisTone,
                                         selectedVoiceName, setSelectedVoiceName,
                                         googleVoiceName,
                                         voiceRate,
@@ -10623,8 +7868,6 @@ return (
                                         voiceLanguage,
                                         connectedAppsStr: JSON.stringify(connectedApps),
                                         username,
-                                        geminiKey,
-                                        geminiKeyPoolStr: JSON.stringify(geminiKey ? [geminiKey] : []),
                                         appTheme,
                                         jarvisVolumePreset,
                                         voiceEngine,
@@ -10647,7 +7890,7 @@ return (
                                       showToast("Unable to synchronize: No active identity key found. Please sign in to save your history.");
                                     }
                                   }}
-                                  className="w-full py-3 bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[10px] uppercase tracking-widest font-black font-mono rounded-xl hover:bg-cyan-500/20 hover:border-cyan-400 hover: transition-all cursor-pointer text-center"
+                                  className="w-full py-3 bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] uppercase tracking-widest font-black font-mono rounded-xl hover:bg-zinc-700 hover:border-zinc-600 transition-all cursor-pointer text-center"
                                 >
                                   Force Manual Synchronization
                                 </button>
@@ -10655,13 +7898,10 @@ return (
                                   type="button"
                                   onClick={() => {
                                     if (confirm("Are you sure you want to purge local cache? This will reset local theme preferences but won't delete your secured cloud dialogue history.")) {
-
-
-
                                       window.location.reload();
                                     }
                                   }}
-                                  className="w-full py-3 bg-red-500/10 border border-red-500/30 text-red-400 text-[10px] uppercase tracking-widest font-black font-mono rounded-xl hover:bg-red-500/20 hover:border-red-400 hover: transition-all cursor-pointer text-center"
+                                  className="w-full py-3 bg-red-500/10 border border-red-500/30 text-red-400 text-[10px] uppercase tracking-widest font-black font-mono rounded-xl hover:bg-red-500/20 hover:border-red-400 transition-all cursor-pointer text-center"
                                 >
                                   Wipe Local Cache
                                 </button>
@@ -10675,34 +7915,32 @@ return (
                         {menuSubpage === "about" && (
                           <motion.div
                             key="about"
-                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-mono text-[#e2e8f0] transform-gpu"
+                            className="flex-1 overflow-y-auto mt-4 space-y-4 pr-1 scrollbar-none pb-4 font-mono text-zinc-200 transform-gpu"
                             style={{ willChange: "transform, opacity" }}
                             variants={pageVariants}
                             custom={pageDirection}
                             initial="hidden"
                             animate="visible"
                             exit="exit"
-                            
                           >
-
-                          <div className="p-4 sm:p-5 rounded-2xl border border-white/10 bg-slate-900/40 backdrop-blur-xl shadow-lg space-y-5 text-[11px] leading-relaxed font-sans">
+                          <div className="p-4 sm:p-5 rounded-2xl border border-zinc-800 bg-[#18191c] space-y-5 text-[11px] leading-relaxed font-sans">
                             <div className="flex items-start gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/20 text-white flex items-center justify-center shrink-0 ">
+                              <div className="w-10 h-10 rounded-xl bg-zinc-800 border border-zinc-700 text-zinc-200 flex items-center justify-center shrink-0">
                                 <Sparkles size={20} />
                               </div>
-                              <p className="text-slate-200 font-medium">
-                                <span className="text-[#00f3ff] font-extrabold mr-1 font-mono">▶</span>
+                              <p className="text-zinc-200 font-medium">
+                                <span className="text-zinc-400 font-extrabold mr-1 font-mono">▶</span>
                                 JARVIS OS is a futuristic AI assistant system designed with a vision to create a next-generation intelligent operating experience directly from mobile devices.
                               </p>
                             </div>
 
-                            <p className="text-slate-300">
+                            <p className="text-zinc-300">
                               Built using advanced web technologies like HTML, CSS, React, and Gemini, JARVIS combines modern artificial intelligence with a sleek cyber-inspired glassmorphism interface.
                             </p>
 
-                            <div className="border-t border-white/10 pt-4">
+                            <div className="border-t border-zinc-800 pt-4">
                               <h3 className="text-xs font-black text-white uppercase tracking-wider mb-3.5 flex items-center gap-2 font-mono">
-                                <div className="w-6 h-6 rounded-md bg-[#00f3ff]/10 border border-[#00f3ff]/30 text-[#00f3ff] flex items-center justify-center ">
+                                <div className="w-6 h-6 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center">
                                   <Sparkles size={12} />
                                 </div>
                                 AI Ecosystem Core Features
@@ -10719,13 +7957,13 @@ return (
                                   { title: "Futuristic UI/UX animations", desc: "Reactive digital space grids and custom glass panels." },
                                   { title: "AI-powered utilities & tools", desc: "Integrated modules including syllabus/todo helpers." },
                                 ].map((feature, fIdx) => (
-                                  <div key={fIdx} className="flex gap-3 bg-black/25 border border-white/5 p-3 rounded-xl hover:border-white/15 hover:bg-white/5 transition-all shadow-inner group">
-                                    <span className="text-[#00f3ff] font-extrabold text-[12px] select-none leading-none mt-0.5 opacity-70 group-hover:opacity-100 transition-opacity">•</span>
+                                  <div key={fIdx} className="flex gap-3 bg-zinc-900/60 border border-zinc-800 p-3 rounded-xl hover:border-zinc-700 hover:bg-zinc-800/40 transition-all shadow-inner group">
+                                    <span className="text-zinc-400 font-extrabold text-[12px] select-none leading-none mt-0.5 opacity-70 group-hover:opacity-100 transition-opacity">•</span>
                                     <div>
-                                      <div className="text-white font-bold text-[10px] uppercase tracking-wide leading-normal font-mono group-hover:text-cyan-200 transition-colors">
+                                      <div className="text-white font-bold text-[10px] uppercase tracking-wide leading-normal font-mono group-hover:text-zinc-200 transition-colors">
                                         {feature.title}
                                       </div>
-                                      <div className="text-slate-400 text-[9.5px] mt-1.5 leading-normal">
+                                      <div className="text-zinc-400 text-[9.5px] mt-1.5 leading-normal">
                                         {feature.desc}
                                       </div>
                                     </div>
@@ -10734,30 +7972,70 @@ return (
                               </div>
                             </div>
 
-                            <p className="border-t border-white/10 pt-4 text-slate-300 italic text-[10.5px] leading-relaxed relative">
-                              <span className="absolute -top-3 left-4 bg-slate-900 px-2 text-cyan-500/50 text-2xl font-serif">"</span>
+                            <p className="border-t border-zinc-800 pt-4 text-zinc-300 italic text-[10.5px] leading-relaxed relative">
+                              <span className="absolute -top-3 left-4 bg-[#18191c] px-2 text-zinc-500 text-2xl font-serif">"</span>
                               Every part of JARVIS OS was crafted with creativity, experimentation, and passion for innovation. This is not just a project — it is a dream built with imagination, determination, countless late-night coding sessions, and the belief that even a single person with a smartphone can create something futuristic and extraordinary. JARVIS reflects the idea that powerful AI systems can be built from pure passion and vision.
                             </p>
 
-                            <div className="border-t border-white/10 pt-4 space-y-2 text-[10px] font-mono bg-black/40 p-4 rounded-xl border border-white/10 shadow-inner mt-2">
-                              <div className="flex justify-between border-b border-white/5 pb-2">
-                                <span className="text-slate-400 font-semibold uppercase">Version:</span>
-                                <span className="text-cyan-300 font-bold tracking-wider">Jarvis 1.00</span>
+                            <div className="border-t border-zinc-800 pt-4 space-y-2 text-[10px] font-mono bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 shadow-inner mt-2">
+                              <div className="flex justify-between border-b border-zinc-800/60 pb-2">
+                                <span className="text-zinc-400 font-semibold uppercase">Version:</span>
+                                <span className="text-zinc-200 font-bold tracking-wider">Jarvis 1.00</span>
                               </div>
-                              <div className="flex justify-between border-b border-white/5 pb-2">
-                                <span className="text-slate-400 font-semibold uppercase">Developer:</span>
+                              <div className="flex justify-between border-b border-zinc-800/60 pb-2">
+                                <span className="text-zinc-400 font-semibold uppercase">Developer:</span>
                                 <span className="text-white font-bold">Mohit Khan (Original Creator)</span>
                               </div>
-                              <div className="flex justify-between border-b border-white/5 pb-2">
-                                <span className="text-slate-400 font-semibold uppercase">Status:</span>
-                                <span className="text-emerald-400 font-bold uppercase animate-pulse flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400 "></span> Online & Evolving</span>
+                              <div className="flex justify-between border-b border-zinc-800/60 pb-2">
+                                <span className="text-zinc-400 font-semibold uppercase">Status:</span>
+                                <span className="text-emerald-400 font-bold uppercase animate-pulse flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Online & Evolving</span>
                               </div>
                               <div className="flex flex-col gap-1.5 pt-1">
-                                <span className="text-slate-400 font-semibold uppercase">Mission:</span>
-                                <span className="text-cyan-200 italic font-medium">"Building the future, one line of code at a time."</span>
+                                <span className="text-zinc-400 font-semibold uppercase">Mission:</span>
+                                <span className="text-zinc-300 italic font-medium">"Building the future, one line of code at a time."</span>
                               </div>
                             </div>
-                            </div>
+                          </div>
+                          </motion.div>
+                        )}
+
+                        {/* SUB-PAGE: SCHEDULED TASKS FULL-SCREEN VIEW */}
+                        {menuSubpage === "scheduled-tasks" && (
+                          <motion.div
+                            key="scheduled-tasks"
+                            className="flex-1 flex flex-col overflow-hidden transform-gpu h-full"
+                            variants={pageVariants}
+                            custom={pageDirection}
+                            initial="hidden"
+                            animate="visible"
+                            exit="exit"
+                          >
+                            <ScheduledTasksView
+                              tasks={scheduledTasks}
+                              onAddTask={handleAddScheduledTask}
+                              onDeleteTask={handleDeleteScheduledTask}
+                              onToggleTaskStatus={handleToggleScheduledTaskStatus}
+                              onClearExpiredTasks={handleClearExpiredTasks}
+                              onBack={() => navigateMenu("index")}
+                            />
+                          </motion.div>
+                        )}
+
+                        {/* SUB-PAGE: OPERATOR ADMIN CONSOLE (Exclusive to Master Operator) */}
+                        {menuSubpage === "admin-console" && isMasterAdmin && (
+                          <motion.div
+                            key="admin-console"
+                            className="flex-1 flex flex-col overflow-hidden transform-gpu h-full"
+                            variants={pageVariants}
+                            custom={pageDirection}
+                            initial="hidden"
+                            animate="visible"
+                            exit="exit"
+                          >
+                            <AdminConsoleView
+                              onBack={() => navigateMenu("index")}
+                              showToast={showToast}
+                            />
                           </motion.div>
                         )}
                         </AnimatePresence>
@@ -10773,31 +8051,24 @@ return (
                       animate="visible"
                       exit="exit"
                       
-                      className={`absolute inset-0 flex flex-col gap-1.5 sm:gap-2.5 p-2 sm:p-4 pb-2 sm:pb-4 overflow-hidden select-none touch-none border border-[#00f3ff]/20 transition-colors duration-1000 transform-gpu ${
-                        faceEmotion === "happy" || faceEmotion === "laughing"
-                          ? "bg-gradient-to-b from-[#3b1c0a] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "cry"
-                          ? "bg-gradient-to-b from-[#0b1b3d] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "love"
-                          ? "bg-gradient-to-b from-[#2e0933] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "angry"
-                          ? "bg-gradient-to-b from-[#3b0a0a] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "surprised"
-                          ? "bg-gradient-to-b from-[#240b36] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "disturbed"
-                          ? "bg-gradient-to-b from-[#262002] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "sleepy"
-                          ? "bg-gradient-to-b from-[#0c1424] via-[#040815] to-[#000207]"
-                          : faceEmotion === "contemplative"
-                          ? "bg-gradient-to-b from-[#1c1236] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "bored"
-                          ? "bg-gradient-to-b from-[#1b1e24] via-[#050a1d] to-[#01040f]"
-                          : faceEmotion === "skeptical"
-                          ? "bg-gradient-to-b from-[#291e10] via-[#050a1d] to-[#01040f]"
-                          : "bg-[#040816]/95"
-                       }`}
+                      className="absolute inset-0 flex flex-col gap-1.5 sm:gap-2.5 p-2 sm:p-4 pb-2 sm:pb-4 max-w-4xl mx-auto w-full overflow-hidden select-none touch-none border border-zinc-800 bg-[#121316] text-zinc-100 transition-colors duration-500 transform-gpu"
                     >
                       <div className="flex justify-end items-center pb-1 sm:pb-2 shrink-0 relative z-10 pr-2 gap-2">
+                        {/* Live Model Indicator Badge */}
+                        <div
+                          id="live-mode-model-indicator"
+                          className={`px-2.5 py-1.5 rounded-xl border text-[10px] sm:text-[11px] font-mono font-medium tracking-wider flex items-center gap-1.5 shadow-sm backdrop-blur-md select-none transition-all ${
+                            isLiveFallbackActive
+                              ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                              : "bg-zinc-800 border-zinc-700 text-zinc-300"
+                          }`}
+                          title={isLiveFallbackActive ? "Live Model: Gemini 3.1 Live Preview (Fallback Active)" : "Live Model: Gemini 3.8 Live (Primary)"}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${isLiveFallbackActive ? "bg-amber-400 animate-ping" : "bg-emerald-400"}`} />
+                          <span className="font-semibold text-[10px] sm:text-[11px]">
+                            {isLiveFallbackActive ? "3.1 LIVE" : "3.8 LIVE"}
+                          </span>
+                        </div>
                         {/* Top-Right Web Search Toggle Button */}
                         <button
                           id="live-mode-search-toggle-btn"
@@ -10806,20 +8077,20 @@ return (
                               toggleLiveWebSearch();
                             }
                           }}
-                          className={`px-3 py-1.5 rounded-xl border text-[10px] sm:text-[11px] font-mono font-bold tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-lg backdrop-blur-md select-none ${
+                          className={`px-3 py-1.5 rounded-xl border text-[10px] sm:text-[11px] font-mono font-medium tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-sm backdrop-blur-md select-none ${
                             isLiveSearchEnabled
-                              ? "bg-[#10b981]/20 border-[#10b981] text-[#10b981]"
-                              : "bg-[#050b18]/80 border-slate-700/80 text-slate-400 hover:border-[#10b981]/50 hover:text-white"
+                              ? "bg-zinc-800 border-zinc-600 text-zinc-100"
+                              : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                           }`}
                           title={isLiveSearchEnabled ? "Disable Web Search" : "Enable Web Search"}
                         >
                           <Globe className="w-3.5 h-3.5" />
-                          <span className="font-sans font-black text-[11px]">WEB</span>
+                          <span className="font-sans font-bold text-[11px]">WEB</span>
                           <span className="text-[8px] uppercase tracking-widest font-semibold">
                             {isLiveSearchEnabled ? "ON" : "OFF"}
                           </span>
                           <span className={`w-1.5 h-1.5 rounded-full ${
-                            isLiveSearchEnabled ? "bg-[#10b981] animate-pulse" : "bg-slate-500"
+                            isLiveSearchEnabled ? "bg-emerald-400 animate-pulse" : "bg-zinc-500"
                           }`} />
                         </button>
                         {/* Top-Right CC Toggle Button */}
@@ -10832,19 +8103,19 @@ return (
                               return next;
                             });
                           }}
-                          className={`px-3 py-1.5 rounded-xl border text-[10px] sm:text-[11px] font-mono font-bold tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-lg backdrop-blur-md select-none ${
+                          className={`px-3 py-1.5 rounded-xl border text-[10px] sm:text-[11px] font-mono font-medium tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-sm backdrop-blur-md select-none ${
                             showLiveCaption
-                              ? "bg-[#00f3ff]/20 border-[#00f3ff] text-[#00f3ff] "
-                              : "bg-[#050b18]/80 border-slate-700/80 text-slate-400 hover:border-[#00f3ff]/50 hover:text-white"
+                              ? "bg-zinc-800 border-zinc-600 text-zinc-100"
+                              : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                           }`}
                           title={showLiveCaption ? "Turn Captions Off" : "Turn Captions On"}
                         >
-                          <span className="font-sans font-black text-[11px]">CC</span>
+                          <span className="font-sans font-bold text-[11px]">CC</span>
                           <span className="text-[8px] uppercase tracking-widest font-semibold">
                             {showLiveCaption ? "ON" : "OFF"}
                           </span>
                           <span className={`w-1.5 h-1.5 rounded-full ${
-                            showLiveCaption ? "bg-[#00f3ff] animate-pulse" : "bg-slate-500"
+                            showLiveCaption ? "bg-emerald-400 animate-pulse" : "bg-zinc-500"
                           }`} />
                         </button>
                       </div>
@@ -10853,7 +8124,7 @@ return (
                       <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 w-full relative z-10 my-0.5">
                         {isCameraActive || isScreenSharing ? (
                           /* Camera / Screen Share Video Feed taking center stage */
-                          <div className="relative w-full h-full min-h-0 flex-1 rounded-xl sm:rounded-2xl overflow-hidden border border-[#00f3ff]/40 bg-black/80 flex items-center justify-center ">
+                          <div className="relative w-full h-full min-h-0 flex-1 rounded-xl sm:rounded-2xl overflow-hidden border border-zinc-700/80 bg-black flex items-center justify-center">
                             <video
                               ref={videoRef}
                               autoPlay
@@ -10862,16 +8133,16 @@ return (
                               className={`w-full h-full object-cover transition-transform duration-500 ${isCameraActive && cameraFacingMode === "user" ? "scale-x-[-1]" : ""}`}
                             />
 
-                            {/* Futuristic HUD Viewport Framing Reticles */}
+                            {/* Minimal HUD Viewport Framing Reticles */}
                             <div className="absolute inset-3 pointer-events-none z-10">
-                              <div className="absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 border-[#00f3ff] " />
-                              <div className="absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 border-[#00f3ff] " />
-                              <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-[#00f3ff] " />
-                              <div className="absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 border-[#00f3ff] " />
+                              <div className="absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 border-zinc-400/70" />
+                              <div className="absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 border-zinc-400/70" />
+                              <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-zinc-400/70" />
+                              <div className="absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 border-zinc-400/70" />
                             </div>
                             
                             <div className="absolute bottom-2 left-2 right-2 flex justify-between items-center z-10 gap-2">
-                              <span className="text-[7.5px] sm:text-[8.5px] font-mono bg-black/80 text-[#00f3ff] border border-[#00f3ff]/30 px-2.5 py-0.5 rounded-full uppercase tracking-widest font-black flex items-center gap-1.5 backdrop-blur-md shadow-sm">
+                              <span className="text-[7.5px] sm:text-[8.5px] font-mono bg-zinc-900/90 text-zinc-300 border border-zinc-700 px-2.5 py-0.5 rounded-full uppercase tracking-widest font-medium flex items-center gap-1.5 backdrop-blur-md shadow-sm">
                                 <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
                                 {isScreenSharing ? "DISPLAY SHARE ACTIVE" : `LIVE VISION • ${cameraFacingMode === "user" ? "FRONT" : "REAR"}`}
                               </span>
@@ -10881,7 +8152,7 @@ return (
                                   <button
                                     type="button"
                                     onClick={switchCameraFacingMode}
-                                    className="px-2.5 py-1 bg-black/80 hover:bg-black border border-[#00f3ff]/35 text-[#00f3ff] hover:text-white font-black font-mono text-[8.5px] sm:text-[9px] uppercase tracking-wider rounded-md transition-all cursor-pointer flex items-center gap-1.5 backdrop-blur-md active:scale-95"
+                                    className="px-2.5 py-1 bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-white font-medium font-mono text-[8.5px] sm:text-[9px] uppercase tracking-wider rounded-md transition-all cursor-pointer flex items-center gap-1.5 backdrop-blur-md active:scale-95"
                                   >
                                     Flip
                                     <RefreshCw size={9} />
@@ -10903,18 +8174,16 @@ return (
                               initial={{ scale: 0.95, opacity: 0.8 }}
                               animate={{ scale: 1, opacity: 1 }}
                               transition={{ duration: 0.2 }}
-                              className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[8.5px] sm:text-[9.5px] font-mono tracking-widest uppercase shadow-md transition-all shrink-0 ${
+                              className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[8.5px] sm:text-[9.5px] font-mono tracking-widest uppercase shadow-sm transition-all shrink-0 ${
                                 faceEmotion === "happy" || faceEmotion === "laughing"
-                                  ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-400 "
+                                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
                                   : faceEmotion === "surprised"
-                                  ? "border-amber-400/40 bg-amber-500/10 text-amber-400 "
+                                  ? "border-amber-500/30 bg-amber-500/10 text-amber-400"
                                   : faceEmotion === "angry"
-                                  ? "border-red-400/40 bg-red-500/10 text-red-400 "
+                                  ? "border-red-500/30 bg-red-500/10 text-red-400"
                                   : faceEmotion === "love"
-                                  ? "border-pink-400/40 bg-pink-500/10 text-pink-400 "
-                                  : faceEmotion === "contemplative"
-                                  ? "border-cyan-400/40 bg-cyan-500/10 text-cyan-300 "
-                                  : "border-[#00f3ff]/30 bg-[#00f3ff]/5 text-[#00f3ff]"
+                                  ? "border-pink-500/30 bg-pink-500/10 text-pink-400"
+                                  : "border-zinc-700 bg-zinc-800/80 text-zinc-300"
                               }`}
                             >
                               <Activity className={`w-3 h-3 animate-pulse ${
@@ -10926,12 +8195,12 @@ return (
                                   ? "text-red-400"
                                   : faceEmotion === "love"
                                   ? "text-pink-400"
-                                  : faceEmotion === "contemplative"
-                                  ? "text-cyan-300"
-                                  : "text-[#00f3ff]"
+                                  : "text-zinc-400"
                               }`} />
-                              <span className="font-bold leading-none">
-                                {faceStatus === "thinking" 
+                              <span className="font-medium leading-none">
+                                {faceStatus === "off"
+                                  ? "SWITCHING TO 3.1 LIVE..."
+                                  : faceStatus === "thinking" 
                                   ? "THINKING..."
                                   : faceStatus === "listening"
                                   ? "LISTENING..."
@@ -10970,7 +8239,7 @@ return (
 
                       {/* Controls Area (Optimized & scroll-safe) */}
                       <div className="space-y-2.5 sm:space-y-4 pt-0.5 transition-all shrink-0 w-full mb-1">
-                        {/* PURE REAL-TIME LIVE CAPTION BOX (Smooth Collapsible with CC Toggle) */}
+                        {/* PURE REAL-TIME LIVE CAPTION BOX */}
                         <AnimatePresence>
                           {showLiveCaption && (
                             <motion.div
@@ -10979,12 +8248,12 @@ return (
                               exit={{ opacity: 0, height: 0, y: 10, scale: 0.98 }}
                               transition={{ duration: 0.22, ease: "easeOut" }}
                               ref={(el: HTMLDivElement | null) => { if (el) { el.scrollTop = el.scrollHeight; } }}
-                              className={`w-full rounded-2xl p-3 sm:p-3.5 flex flex-col justify-start shrink-0 min-h-[64px] max-h-[140px] relative overflow-y-auto scrollbar-hide ${appTheme === "slate" ? "liquid-glass shadow-sm" : "border border-[#00f3ff]/25 bg-gradient-to-b from-[#081226]/95 via-[#050a16]/95 to-[#02050d]/95 backdrop-blur-xl "}`}
+                              className="w-full rounded-2xl p-3 sm:p-3.5 flex flex-col justify-start shrink-0 min-h-[64px] max-h-[140px] relative overflow-y-auto scrollbar-hide border border-zinc-700/80 bg-zinc-900/90 backdrop-blur-xl shadow-md"
                             >
                               {/* Subtle Ambient Accent */}
-                              <div className={`absolute top-0 left-0 right-0 h-[1px] pointer-events-none ${appTheme === "slate" ? "bg-gradient-to-r from-transparent via-[var(--accent)]/30 to-transparent" : "bg-gradient-to-r from-transparent via-[#00f3ff]/50 to-transparent"}`} />
+                              <div className="absolute top-0 left-0 right-0 h-[1px] pointer-events-none bg-gradient-to-r from-transparent via-zinc-600/30 to-transparent" />
 
-                              {/* Real-Time Live Captions Body - Clean without clutter headers */}
+                              {/* Real-Time Live Captions Body */}
                               <div className="w-full flex items-center justify-center">
                                 <AnimatePresence mode="wait">
                                   {liveCaption?.speaker === "user" && liveCaption?.text ? (
@@ -10997,12 +8266,12 @@ return (
                                       className="w-full text-left"
                                     >
                                       <div className="flex items-center gap-1.5 mb-0.5">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                                         <span className="text-[8px] sm:text-[8.5px] font-mono tracking-widest text-emerald-400 font-bold uppercase">
                                           YOU
                                         </span>
                                       </div>
-                                      <p className={`text-[11.5px] sm:text-[12.5px] font-sans font-medium leading-snug ${appTheme === "slate" ? "text-slate-800" : "text-[#e0f7fa]"}`}>
+                                      <p className="text-[11.5px] sm:text-[12.5px] font-sans font-medium leading-snug text-zinc-200">
                                         "{liveCaption?.text}"
                                       </p>
                                     </motion.div>
@@ -11016,12 +8285,12 @@ return (
                                       className="w-full text-left"
                                     >
                                       <div className="flex items-center gap-1.5 mb-0.5">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-[#00f3ff] animate-ping" />
-                                        <span className="text-[8px] sm:text-[8.5px] font-mono tracking-widest text-[#00f3ff] font-bold uppercase">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
+                                        <span className="text-[8px] sm:text-[8.5px] font-mono tracking-widest text-zinc-400 font-bold uppercase">
                                           JARVIS
                                         </span>
                                       </div>
-                                      <p className={`text-[11.5px] sm:text-[12.5px] font-sans font-medium leading-snug ${appTheme === "slate" ? "text-slate-900" : "text-white"}`}>
+                                      <p className="text-[11.5px] sm:text-[12.5px] font-sans font-medium leading-snug text-zinc-100">
                                         {liveCaption?.text}
                                       </p>
                                     </motion.div>
@@ -11033,7 +8302,7 @@ return (
                                       exit={{ opacity: 0 }}
                                       className="w-full text-center"
                                     >
-                                      <p className={`text-[10.5px] sm:text-[11.5px] font-sans tracking-wide ${appTheme === "slate" ? "text-slate-500 font-medium" : "text-[#00f3ff]/65"}`}>
+                                      <p className="text-[10.5px] sm:text-[11.5px] font-sans tracking-wide text-zinc-400 font-normal">
                                         {textLanguage === "Bengali" || textLanguage === "Benglish"
                                           ? "কথা বলুন অথবা আশেপাশে দেখাতে ক্যামেরা চালু করুন..."
                                           : textLanguage === "Hindi"
@@ -11050,33 +8319,33 @@ return (
                         
                         <div className="flex justify-around items-center px-4 py-0.5">
                           {/* Screen Share Control */}
-                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-[#00f3ff]/70 shrink-0">
+                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-zinc-400 shrink-0">
                             <button
                               onClick={toggleScreenSharing}
                               className={`w-9 h-9 sm:w-10 sm:h-10 border rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                isScreenSharing ? "bg-[#00f3ff]/25 border-[#00f3ff] text-white" : "bg-black/40 border-[#00f3ff]/25 text-[#00f3ff]/85 hover:text-white"
+                                isScreenSharing ? "bg-zinc-700 border-zinc-500 text-white" : "bg-zinc-800/80 border-zinc-700 text-zinc-300 hover:text-white hover:bg-zinc-700"
                               }`}
                             >
-                              <Monitor size={12} />
+                              <Monitor size={14} />
                             </button>
-                            <span className="font-bold tracking-wider uppercase text-[7.5px] sm:text-[8px]">SHARE</span>
+                            <span className="font-medium tracking-wider uppercase text-[7.5px] sm:text-[8px]">SHARE</span>
                           </div>
 
                           {/* Camera Control */}
-                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-[#00f3ff]/70 shrink-0">
+                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-zinc-400 shrink-0">
                             <button
                               onClick={toggleVisionActive}
                               className={`w-9 h-9 sm:w-10 sm:h-10 border rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                isCameraActive ? "bg-[#00f3ff]/25 border-[#00f3ff] text-white" : "bg-black/40 border-[#00f3ff]/25 text-[#00f3ff]/85 hover:text-white"
+                                isCameraActive ? "bg-zinc-700 border-zinc-500 text-white" : "bg-zinc-800/80 border-zinc-700 text-zinc-300 hover:text-white hover:bg-zinc-700"
                               }`}
                             >
-                              <Camera size={12} />
+                              <Camera size={14} />
                             </button>
-                            <span className="font-bold tracking-wider uppercase text-[7.5px] sm:text-[8px]">CAMERA</span>
+                            <span className="font-medium tracking-wider uppercase text-[7.5px] sm:text-[8px]">CAMERA</span>
                           </div>
 
                           {/* Mute Control */}
-                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-[#00f3ff]/70 shrink-0">
+                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-zinc-400 shrink-0">
                             <button
                               onClick={() => {
                                 const newMuted = !isMuted;
@@ -11086,26 +8355,26 @@ return (
                                 }
                               }}
                               className={`w-11 h-11 sm:w-12 sm:h-12 border rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                isMuted ? "bg-red-600 border-red-400 text-white" : "bg-slate-950/70 border-[#00f3ff]/35 text-[#00f3ff]"
+                                isMuted ? "bg-red-600 border-red-500 text-white" : "bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700"
                               }`}
                             >
-                              {isMuted ? <MicOff size={14} /> : <Mic size={14} />}
+                              {isMuted ? <MicOff size={16} /> : <Mic size={16} />}
                             </button>
-                            <span className="font-bold tracking-wider uppercase text-[7.5px] sm:text-[8px]">{isMuted ? "MUTED" : "MIC"}</span>
+                            <span className="font-medium tracking-wider uppercase text-[7.5px] sm:text-[8px]">{isMuted ? "MUTED" : "MIC"}</span>
                           </div>
 
                           {/* End Session Control */}
-                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-[#00f3ff]/70 shrink-0">
+                          <div className="flex flex-col items-center gap-1 text-[8.5px] sm:text-[9px] font-mono text-zinc-400 shrink-0">
                             <button
                               onClick={() => {
                                 stopLiveVoiceSession();
                                 setCurrentScreen("homepage");
                               }}
-                              className="w-9 h-9 sm:w-10 sm:h-10 border rounded-full flex items-center justify-center transition-all cursor-pointer bg-red-950/70 border-red-500/50 text-red-100"
+                              className="w-9 h-9 sm:w-10 sm:h-10 border rounded-full flex items-center justify-center transition-all cursor-pointer bg-red-600/20 hover:bg-red-600/30 border-red-500/40 text-red-300"
                             >
-                              <PhoneOff size={12} />
+                              <PhoneOff size={14} />
                             </button>
-                            <span className="font-bold tracking-wider uppercase text-[7.5px] sm:text-[8px]">END</span>
+                            <span className="font-medium tracking-wider uppercase text-[7.5px] sm:text-[8px]">END</span>
                           </div>
                         </div>
                       </div>
@@ -11133,7 +8402,7 @@ return (
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="absolute bg-[#0f172a]/95 backdrop-blur-xl border border-white/20 rounded-xl shadow-2xl py-1 w-44 overflow-hidden z-[10000]"
+              className="absolute bg-zinc-900/95 backdrop-blur-xl border border-zinc-700/80 rounded-xl shadow-2xl py-1 w-44 overflow-hidden z-[10000]"
               style={{
                 top: Math.min(actionMenuCoords.y, window.innerHeight - 150),
                 left: Math.min(actionMenuCoords.x, window.innerWidth - 180),
@@ -11141,7 +8410,7 @@ return (
               onClick={(e) => e.stopPropagation()}
             >
               <button
-                className="w-full text-left px-4 py-3 text-sm text-slate-200 hover:bg-white/10 flex items-center gap-3 transition-colors cursor-pointer font-sans"
+                className="w-full text-left px-3.5 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 transition-colors cursor-pointer font-sans"
                 onClick={() => {
                   setIsEditingMessageId(activeActionMenuMessage.id);
                   setInputText(activeActionMenuMessage.text);
@@ -11154,17 +8423,17 @@ return (
                   }
                 }}
               >
-                <Edit3 size={15} className="text-cyan-400" />
+                <Edit3 size={14} className="text-zinc-400" />
                 <span>Edit Message</span>
               </button>
               <button
-                className="w-full text-left px-4 py-3 text-sm text-slate-200 hover:bg-white/10 flex items-center gap-3 transition-colors cursor-pointer font-sans"
+                className="w-full text-left px-3.5 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 transition-colors cursor-pointer font-sans"
                 onClick={() => {
                   copyMessageText(activeActionMenuMessage.id, activeActionMenuMessage.text);
                   setActiveActionMenuMessage(null);
                 }}
               >
-                <Copy size={15} className="text-emerald-400" />
+                <Copy size={14} className="text-zinc-400" />
                 <span>Copy Text</span>
               </button>
             </motion.div>
@@ -11193,6 +8462,26 @@ return (
         setDeleteDialogId={setDeleteDialogId}
         setCurrentScreen={setCurrentScreen}
         setMenuSubpage={setMenuSubpage}
+        onOpenScheduledTasks={() => {
+          setIsHistoryDrawerOpen(false);
+          setCurrentScreen("menu");
+          navigateMenu("scheduled-tasks", "homepage");
+        }}
+        onOpenConnectors={() => {
+          setIsHistoryDrawerOpen(false);
+          setCurrentScreen("menu");
+          navigateMenu("connectivity", "homepage");
+        }}
+        scheduledTasksCount={scheduledTasks.filter(t => t.status !== "completed").length}
+      />
+
+      {/* CHATGPT-STYLE SOURCES BOTTOM DRAWER */}
+      <SourcesDrawer
+        isOpen={sourcesDrawerData.isOpen}
+        onClose={handleCloseSourcesDrawer}
+        sources={sourcesDrawerData.sources}
+        searchQueries={sourcesDrawerData.searchQueries}
+        messageTimestamp={sourcesDrawerData.timestamp}
       />
 
       {/* RE-NAME DIALOG */}
@@ -11236,7 +8525,7 @@ return (
             transition={{ duration: 0.25, ease: "easeOut" }}
             className="fixed top-5 left-1/2 -translate-x-1/2 z-[300] max-w-[92vw] sm:max-w-md w-full px-3 pointer-events-auto"
           >
-            <div className="liquid-glass border border-white/15 shadow-2xl rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 text-white backdrop-blur-2xl">
+            <div className="liquid-glass border border-white/15 shadow-2xl rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 text-white backdrop-blur-md">
               <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-slate-200 mt-0.5">
                 <Monitor className="w-4 h-4" />
               </div>
@@ -11286,31 +8575,6 @@ return (
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-export function AnnotatedPDFCard({ pdfBase64, count }: { pdfBase64: string, count: number }) {
-  return (
-    <div className="my-4 border border-yellow-500/30 rounded-xl overflow-hidden bg-slate-900/40 shadow-xl max-w-sm">
-      <div className="bg-yellow-500/10 px-4 py-3 border-b border-yellow-500/20 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <FileText size={18} className="text-yellow-400" />
-          <span className="font-semibold text-yellow-100 text-sm">Annotated PDF Ready</span>
-        </div>
-        <span className="bg-yellow-500/20 text-yellow-300 text-xs px-2 py-0.5 rounded-full border border-yellow-500/30">
-          {count} items marked
-        </span>
-      </div>
-      <div className="p-4">
-        <a 
-          href={pdfBase64} 
-          download={`Annotated_Document_${Date.now()}.pdf`}
-          className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-yellow-600 to-amber-600 hover:from-yellow-500 hover:to-amber-500 text-white py-2.5 px-4 rounded-lg font-medium transition-all shadow-md active:scale-95"
-        >
-          <Download size={16} />
-          Download Highlighted PDF
-        </a>
-      </div>
     </div>
   );
 }

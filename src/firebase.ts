@@ -8,7 +8,9 @@ import {
   deleteDoc, deleteField,
   collection, 
   query, 
+  where,
   orderBy,
+  onSnapshot,
   disableNetwork,
   getDocFromServer,
   terminate,
@@ -26,8 +28,20 @@ import {
   sendPasswordResetEmail,
   fetchSignInMethodsForEmail
 } from "firebase/auth";
-import firebaseConfig from "../firebase-applet-config.json";
+import defaultFirebaseConfig from "../firebase-applet-config.json";
 import { Message } from "./types";
+
+// Dynamic configuration preferring environment variables (VITE_FIREBASE_*) with fallback to firebase-applet-config.json
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId,
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || defaultFirebaseConfig.measurementId || "",
+  firestoreDatabaseId: import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || (defaultFirebaseConfig as any).firestoreDatabaseId || "(default)"
+};
 
 // Initialize Firebase App
 const app = initializeApp(firebaseConfig);
@@ -36,7 +50,7 @@ const app = initializeApp(firebaseConfig);
 setLogLevel("silent");
 
 // Initialize Cloud Firestore and export it referencing the database ID
-export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 // Firebase Storage is not provisioned natively by AI Studio, we handle large files via Google Drive instead.
 
@@ -49,18 +63,126 @@ export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId)
 // Initialize Firebase Auth
 export const auth = getAuth(app);
 
-const provider = new GoogleAuthProvider();
-provider.addScope("https://www.googleapis.com/auth/drive.file");
-provider.addScope("https://www.googleapis.com/auth/drive");
-provider.setCustomParameters({
-  prompt: "consent",
-  access_type: "offline"
-});
-
 // Flag to indicate if we are in the middle of a sign-in flow.
 let isSigningIn = false;
 // Cache the access token in memory.
 let cachedAccessToken: string | null = null;
+
+// =============================================================
+// TOKEN STORAGE & ACCOUNT ISOLATION (Least-Privilege & Per-UID)
+// =============================================================
+
+export const getDriveToken = (uid?: string): string | null => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  if (!targetUid) return null;
+  try {
+    return sessionStorage.getItem(`jarvis_drive_token_${targetUid}`) || null;
+  } catch (_) {
+    return null;
+  }
+};
+
+export const setDriveToken = (token: string, uid?: string): void => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  if (!targetUid) return;
+  try {
+    sessionStorage.setItem(`jarvis_drive_token_${targetUid}`, token);
+    sessionStorage.removeItem("jarvis_drive_token");
+    localStorage.removeItem("jarvis_drive_token");
+    localStorage.removeItem(`jarvis_drive_token_${targetUid}`);
+  } catch (_) {}
+};
+
+export const getGmailToken = (uid?: string): string | null => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  if (!targetUid) return null;
+  try {
+    return sessionStorage.getItem(`jarvis_gmail_token_${targetUid}`) || null;
+  } catch (_) {
+    return null;
+  }
+};
+
+export const setGmailToken = (token: string, uid?: string): void => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  if (!targetUid) return;
+  try {
+    sessionStorage.setItem(`jarvis_gmail_token_${targetUid}`, token);
+    sessionStorage.removeItem("jarvis_gmail_token");
+    localStorage.removeItem("jarvis_gmail_token");
+    localStorage.removeItem(`jarvis_gmail_token_${targetUid}`);
+  } catch (_) {}
+};
+
+export const getCalendarToken = (uid?: string): string | null => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  if (!targetUid) return null;
+  try {
+    return sessionStorage.getItem(`jarvis_calendar_token_${targetUid}`) || null;
+  } catch (_) {
+    return null;
+  }
+};
+
+export const setCalendarToken = (token: string, uid?: string): void => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  if (!targetUid) return;
+  try {
+    sessionStorage.setItem(`jarvis_calendar_token_${targetUid}`, token);
+    sessionStorage.removeItem("jarvis_calendar_token");
+    localStorage.removeItem("jarvis_calendar_token");
+    localStorage.removeItem(`jarvis_calendar_token_${targetUid}`);
+  } catch (_) {}
+};
+
+export const clearAllWorkspaceTokens = (uid?: string): void => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  try {
+    if (targetUid) {
+      sessionStorage.removeItem(`jarvis_drive_token_${targetUid}`);
+      sessionStorage.removeItem(`jarvis_gmail_token_${targetUid}`);
+      sessionStorage.removeItem(`jarvis_calendar_token_${targetUid}`);
+      localStorage.removeItem(`jarvis_drive_token_${targetUid}`);
+      localStorage.removeItem(`jarvis_gmail_token_${targetUid}`);
+      localStorage.removeItem(`jarvis_calendar_token_${targetUid}`);
+    }
+    // Deep wipe: iterate and remove any lingering jarvis_*_token keys across both storages
+    const storageTargets = [sessionStorage, localStorage];
+    storageTargets.forEach(storage => {
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < storage.length; i++) {
+          const k = storage.key(i);
+          if (k && (
+            k === "jarvis_drive_token" ||
+            k === "jarvis_gmail_token" ||
+            k === "jarvis_calendar_token" ||
+            k.startsWith("jarvis_drive_token_") ||
+            k.startsWith("jarvis_gmail_token_") ||
+            k.startsWith("jarvis_calendar_token_")
+          )) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach(k => storage.removeItem(k));
+      } catch (_) {}
+    });
+  } catch (_) {}
+};
+
+export const revokeGoogleToken = async (token: string | null): Promise<void> => {
+  if (!token) return;
+  try {
+    await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" }
+    });
+  } catch (e) {
+    console.warn("[OAuth] Token revocation request:", e);
+  }
+};
+
+let currentAuthUid: string | null = null;
 
 // Initialize auth state listener. Call this on app load.
 export const initAuth = (
@@ -69,20 +191,21 @@ export const initAuth = (
 ) => {
   return onAuthStateChanged(auth, async (user: User | null) => {
     if (user) {
-      // Is Google user vs Email user
+      // Account switch detection: if previous account existed and changed, wipe previous account's tokens
+      if (currentAuthUid && currentAuthUid !== user.uid) {
+        clearAllWorkspaceTokens(currentAuthUid);
+      }
+      currentAuthUid = user.uid;
+
       const isGoogle = user.providerData.some(p => p.providerId === "google.com");
       if (isGoogle) {
-        let storedToken = cachedAccessToken;
-        if (!storedToken) {
-           try { 
-             storedToken = sessionStorage.getItem("jarvis_drive_token") || localStorage.getItem("jarvis_drive_token"); 
-           } catch(_) {}
-        }
-
+        // Isolated lookup: only retrieve session token scoped to this specific authenticated UID
+        const storedToken = getDriveToken(user.uid);
         if (storedToken) {
           cachedAccessToken = storedToken;
           if (onAuthSuccess) onAuthSuccess(user, storedToken);
         } else {
+          cachedAccessToken = null;
           if (!isSigningIn) {
             if (onAuthSuccess) onAuthSuccess(user, null);
           }
@@ -92,38 +215,178 @@ export const initAuth = (
         if (onAuthSuccess) onAuthSuccess(user, null);
       }
     } else {
+      if (currentAuthUid) {
+        clearAllWorkspaceTokens(currentAuthUid);
+      }
+      currentAuthUid = null;
       cachedAccessToken = null;
-      try { 
-        sessionStorage.removeItem("jarvis_drive_token"); 
-        localStorage.removeItem("jarvis_drive_token");
-      } catch(_) {}
+      clearAllWorkspaceTokens();
       if (onAuthFailure) onAuthFailure();
     }
   });
 };
 
-// Must be called from a button click or user interaction
-export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
+// Must be called from a button click or user interaction for basic login.
+// Least privilege: requests ONLY basic Google profile & email identity scopes.
+export const googleSignIn = async (): Promise<{ user: User; accessToken: string | null } | null> => {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error("Failed to get access token from Firebase Auth");
-    }
-
-    cachedAccessToken = credential.accessToken;
-    try { 
-      sessionStorage.setItem("jarvis_drive_token", cachedAccessToken); 
-      localStorage.setItem("jarvis_drive_token", cachedAccessToken);
-    } catch(_) {}
-    return { user: result.user, accessToken: cachedAccessToken };
+    const basicProvider = new GoogleAuthProvider();
+    const result = await signInWithPopup(auth, basicProvider);
+    return { user: result.user, accessToken: null };
   } catch (error: any) {
     throw error;
   } finally {
     isSigningIn = false;
   }
 };
+
+// Explicit Opt-In: Request Google Drive permissions with least privilege
+// - drive.file: Allows app to create and manage its own 'JARVIS AI Archive' folder and attachments.
+// - drive.readonly: Allows AI to search and read user files on explicit query.
+// - Avoids full 'https://www.googleapis.com/auth/drive' which grants destructive write/delete access across entire Drive.
+export const connectGoogleDrive = async (): Promise<{ accessToken: string }> => {
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.addScope("https://www.googleapis.com/auth/drive.file");
+    provider.addScope("https://www.googleapis.com/auth/drive.readonly");
+    provider.setCustomParameters({ prompt: "consent", access_type: "offline" });
+
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error("Failed to acquire Google Drive authorization token");
+    }
+
+    const token = credential.accessToken;
+    cachedAccessToken = token;
+    const uid = auth?.currentUser?.uid || result.user.uid;
+    setDriveToken(token, uid);
+
+    return { accessToken: token };
+  } catch (error: any) {
+    console.error("connectGoogleDrive error:", error);
+    throw error;
+  }
+};
+
+export const disconnectGoogleDrive = async (uid?: string): Promise<void> => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  const token = getDriveToken(targetUid);
+  if (token) {
+    revokeGoogleToken(token).catch(() => {});
+  }
+  if (targetUid) {
+    try {
+      sessionStorage.removeItem(`jarvis_drive_token_${targetUid}`);
+      localStorage.removeItem(`jarvis_drive_token_${targetUid}`);
+    } catch (_) {}
+  }
+  try {
+    sessionStorage.removeItem("jarvis_drive_token");
+    localStorage.removeItem("jarvis_drive_token");
+  } catch (_) {}
+  cachedAccessToken = null;
+};
+
+// Explicit Opt-In: Connect Gmail with least-privilege
+// - Default: 'gmail.readonly' to read/summarize incoming transmissions.
+// - 'gmail.send' is requested ONLY when enableSend is explicitly true.
+export const connectGoogleGmail = async (enableSend = false): Promise<{ accessToken: string }> => {
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.addScope("https://www.googleapis.com/auth/gmail.readonly");
+    if (enableSend) {
+      provider.addScope("https://www.googleapis.com/auth/gmail.send");
+    }
+    provider.setCustomParameters({ prompt: "consent", access_type: "offline" });
+
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error("Failed to acquire Gmail authorization token");
+    }
+
+    const token = credential.accessToken;
+    const uid = auth?.currentUser?.uid || result.user.uid;
+    setGmailToken(token, uid);
+
+    return { accessToken: token };
+  } catch (error: any) {
+    console.error("connectGoogleGmail error:", error);
+    throw error;
+  }
+};
+
+export const disconnectGoogleGmail = async (uid?: string): Promise<void> => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  const token = getGmailToken(targetUid);
+  if (token) {
+    revokeGoogleToken(token).catch(() => {});
+  }
+  if (targetUid) {
+    try {
+      sessionStorage.removeItem(`jarvis_gmail_token_${targetUid}`);
+      localStorage.removeItem(`jarvis_gmail_token_${targetUid}`);
+    } catch (_) {}
+  }
+  try {
+    sessionStorage.removeItem("jarvis_gmail_token");
+    localStorage.removeItem("jarvis_gmail_token");
+  } catch (_) {}
+};
+
+// Explicit Opt-In: Connect Google Calendar with least-privilege
+// - Default: 'calendar.readonly' to read upcoming agenda and events.
+// - 'calendar.events' is requested ONLY when enableEvents is explicitly true.
+export const connectGoogleCalendar = async (enableEvents = false): Promise<{ accessToken: string }> => {
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.addScope("https://www.googleapis.com/auth/calendar.readonly");
+    if (enableEvents) {
+      provider.addScope("https://www.googleapis.com/auth/calendar.events");
+    }
+    provider.setCustomParameters({ prompt: "consent", access_type: "offline" });
+
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error("Failed to acquire Google Calendar authorization token");
+    }
+
+    const token = credential.accessToken;
+    const uid = auth?.currentUser?.uid || result.user.uid;
+    setCalendarToken(token, uid);
+
+    return { accessToken: token };
+  } catch (error: any) {
+    console.error("connectGoogleCalendar error:", error);
+    throw error;
+  }
+};
+
+export const disconnectGoogleCalendar = async (uid?: string): Promise<void> => {
+  const targetUid = uid || auth?.currentUser?.uid;
+  const token = getCalendarToken(targetUid);
+  if (token) {
+    revokeGoogleToken(token).catch(() => {});
+  }
+  if (targetUid) {
+    try {
+      sessionStorage.removeItem(`jarvis_calendar_token_${targetUid}`);
+      localStorage.removeItem(`jarvis_calendar_token_${targetUid}`);
+    } catch (_) {}
+  }
+  try {
+    sessionStorage.removeItem("jarvis_calendar_token");
+    localStorage.removeItem("jarvis_calendar_token");
+  } catch (_) {}
+};
+
+// Legacy alias for compatibility
+export const connectGoogleWorkspace = connectGoogleDrive;
+export const disconnectGoogleWorkspace = disconnectGoogleDrive;
+
 
 // Sign in with email and password
 export const emailSignInClick = async (email: string, password: string): Promise<User> => {
@@ -230,8 +493,11 @@ export const setAccessToken = (token: string | null) => {
 };
 
 export const logout = async () => {
+  const uid = auth?.currentUser?.uid || currentAuthUid;
+  clearAllWorkspaceTokens(uid || undefined);
   await auth.signOut();
   cachedAccessToken = null;
+  currentAuthUid = null;
 };
 
 // ----------------------------------------------------
@@ -434,3 +700,210 @@ export function pruneChatHistoryItemsStr(jsonStr: string, maxSizeBytes: number =
  */
 
 // 1. Sync Profile Data to Google Cloud Realtime
+
+// ==========================================
+// ACCESS CONTROL & ADMIN WHITELIST SERVICES
+// ==========================================
+
+export const ADMIN_EMAIL = (import.meta.env.VITE_OPERATOR_EMAIL || "").toLowerCase().trim();
+
+/**
+ * Check if the given email is the primary master operator / admin
+ */
+export const isUserAdmin = (email?: string | null): boolean => {
+  if (!email || !ADMIN_EMAIL) return false;
+  return email.trim().toLowerCase() === ADMIN_EMAIL;
+};
+
+/**
+ * Check authorization status of a user in Firestore
+ * - Admin is always authorized immediately
+ * - Normal users check /authorized_users/{userDocId}
+ */
+export const checkUserAuthorization = async (
+  email: string
+): Promise<{ isAuthorized: boolean; status: "active" | "revoked" | "not_found"; role?: string; name?: string }> => {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail) {
+    return { isAuthorized: false, status: "not_found" };
+  }
+
+  // Admin is always implicitly active
+  if (cleanEmail === ADMIN_EMAIL.toLowerCase()) {
+    return { isAuthorized: true, status: "active", role: "admin", name: "Mohit Khan" };
+  }
+
+  try {
+    const userDocRef = doc(db, "authorized_users", cleanEmail);
+    const userDoc = await getDoc(userDocRef);
+
+    if (userDoc.exists()) {
+      const data = userDoc.data();
+      const status = data.status || "active";
+      let userName = data.name || "";
+      
+      // If name in authorized_users is empty or fallback email, check access_requests
+      if (!userName || userName === cleanEmail) {
+        try {
+          const reqDocRef = doc(db, "access_requests", cleanEmail);
+          const reqDoc = await getDoc(reqDocRef);
+          if (reqDoc.exists() && reqDoc.data()?.name) {
+            userName = reqDoc.data().name;
+          }
+        } catch (_) {}
+      }
+
+      return {
+        isAuthorized: status === "active",
+        status: status as "active" | "revoked",
+        role: data.role || "user",
+        name: userName || undefined
+      };
+    }
+
+    // Even if not authorized yet, check if there is an access_request to retrieve their requested name
+    try {
+      const reqDocRef = doc(db, "access_requests", cleanEmail);
+      const reqDoc = await getDoc(reqDocRef);
+      if (reqDoc.exists() && reqDoc.data()?.name) {
+        return { isAuthorized: false, status: "not_found", name: reqDoc.data().name };
+      }
+    } catch (_) {}
+
+    return { isAuthorized: false, status: "not_found" };
+  } catch (err) {
+    console.warn("checkUserAuthorization lookup error:", err);
+    return { isAuthorized: false, status: "not_found" };
+  }
+};
+
+/**
+ * Submit or update an access request from a guest or new user
+ */
+export const submitAccessRequest = async (
+  email: string,
+  name: string,
+  note?: string
+): Promise<{ success: boolean; message: string }> => {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail) {
+    return { success: false, message: "Valid email is required" };
+  }
+
+  try {
+    const reqRef = doc(db, "access_requests", cleanEmail);
+    await setDoc(reqRef, {
+      id: cleanEmail,
+      email: cleanEmail,
+      name: (name || cleanEmail).trim(),
+      requestedAt: new Date().toISOString(),
+      status: "pending",
+      note: note || "Access requested via login screen"
+    }, { merge: true });
+
+    return { success: true, message: "Access request successfully submitted to operator." };
+  } catch (err: any) {
+    console.error("submitAccessRequest error:", err);
+    return { success: false, message: err.message || "Failed to submit request" };
+  }
+};
+
+/**
+ * Approve a user and add to authorized_users whitelist
+ */
+export const approveUserAccess = async (
+  email: string,
+  name?: string,
+  notes?: string
+): Promise<boolean> => {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail) return false;
+
+  try {
+    const authDocRef = doc(db, "authorized_users", cleanEmail);
+    await setDoc(authDocRef, {
+      id: cleanEmail,
+      email: cleanEmail,
+      name: name || cleanEmail,
+      role: "user",
+      status: "active",
+      approvedAt: new Date().toISOString(),
+      addedBy: ADMIN_EMAIL,
+      notes: notes || "",
+      createdAt: new Date().toISOString(),
+      lastActiveAt: new Date().toISOString()
+    }, { merge: true });
+
+    // Also update request document status if exists
+    try {
+      const reqRef = doc(db, "access_requests", cleanEmail);
+      await setDoc(reqRef, { status: "approved" }, { merge: true });
+    } catch (_) {}
+
+    return true;
+  } catch (err) {
+    console.error("approveUserAccess error:", err);
+    return false;
+  }
+};
+
+/**
+ * Revoke user access (disables app access without deleting profile)
+ */
+export const revokeUserAccess = async (email: string): Promise<boolean> => {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail || cleanEmail === ADMIN_EMAIL.toLowerCase()) return false;
+
+  try {
+    const authDocRef = doc(db, "authorized_users", cleanEmail);
+    await setDoc(authDocRef, {
+      status: "revoked",
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    return true;
+  } catch (err) {
+    console.error("revokeUserAccess error:", err);
+    return false;
+  }
+};
+
+/**
+ * Completely delete user from authorized list
+ */
+export const deleteUserAccess = async (email: string): Promise<boolean> => {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail || cleanEmail === ADMIN_EMAIL.toLowerCase()) return false;
+
+  try {
+    const authDocRef = doc(db, "authorized_users", cleanEmail);
+    await deleteDoc(authDocRef);
+
+    // Also remove any request doc
+    try {
+      const reqRef = doc(db, "access_requests", cleanEmail);
+      await deleteDoc(reqRef);
+    } catch (_) {}
+
+    return true;
+  } catch (err) {
+    console.error("deleteUserAccess error:", err);
+    return false;
+  }
+};
+
+/**
+ * Reject an access request
+ */
+export const rejectAccessRequest = async (email: string): Promise<boolean> => {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail) return false;
+
+  try {
+    const reqRef = doc(db, "access_requests", cleanEmail);
+    await setDoc(reqRef, { status: "rejected" }, { merge: true });
+    return true;
+  } catch (err) {
+    console.error("rejectAccessRequest error:", err);
+    return false;
+  }
+};
