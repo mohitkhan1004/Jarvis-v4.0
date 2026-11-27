@@ -31,8 +31,6 @@ export const translations = {
     terminalSessionCategory: "TERMINAL SESSION CONTROLLER",
     
     languageLabel: "Language",
-    webSearchLabel: "Web search",
-    searchWebDesc: "Search the web for real-time info.",
     
     conversationalMode: "Jarvis Lightning",
     allRounderMode: "Jarvis Core",
@@ -78,8 +76,6 @@ export const translations = {
     terminalSessionCategory: "টার্মিনাল সেশন কন্ট্রোলার",
     
     languageLabel: "ভাষা",
-    webSearchLabel: "ওয়েব সার্চ",
-    searchWebDesc: "রিয়েল-টাইম তথ্যের জন্য ওয়েবে অনুসন্ধান করুন।",
     
     conversationalMode: "জার্ভিস আল্ট্রা ফ্ল্যাশ",
     allRounderMode: "জার্ভিস ফ্ল্যাশ",
@@ -124,8 +120,6 @@ export const translations = {
     terminalSessionCategory: "टर्मिनल सत्र नियंत्रक",
     
     languageLabel: "भाषा",
-    webSearchLabel: "वेब खोज",
-    searchWebDesc: "वास्तविक समय की जानकारी के लिए वेब खोजें।",
     
     conversationalMode: "जार्विस अल्ट्रा फ्लैश",
     allRounderMode: "जार्विस फ्लैश",
@@ -170,8 +164,6 @@ export const translations = {
     terminalSessionCategory: "TERMINAL SESSION CONTROLLER",
     
     languageLabel: "Language",
-    webSearchLabel: "Web search",
-    searchWebDesc: "Search the web for real-time info.",
     
     conversationalMode: "Jarvis Lightning",
     allRounderMode: "Jarvis Core",
@@ -217,8 +209,6 @@ export const translations = {
     terminalSessionCategory: "TERMINAL SESSION CONTROLLER",
     
     languageLabel: "Language",
-    webSearchLabel: "Web search",
-    searchWebDesc: "Search the web for real-time info.",
     
     conversationalMode: "Jarvis Lightning",
     allRounderMode: "Jarvis Core",

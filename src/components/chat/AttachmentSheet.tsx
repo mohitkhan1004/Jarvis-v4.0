@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Camera, Image as ImageIcon, FileText } from 'lucide-react';
-import { slideHorizontalVariants } from '../../lib/motion';
 
 interface AttachmentSheetProps {
   isAttachmentSheetOpen: boolean;
@@ -18,28 +18,53 @@ export const AttachmentSheet = React.memo(function AttachmentSheet({
   imageInputRef,
   docInputRef
 }: AttachmentSheetProps) {
-  return (
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  // Listen for Escape key
+  useEffect(() => {
+    if (!isAttachmentSheetOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsAttachmentSheetOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isAttachmentSheetOpen, setIsAttachmentSheetOpen]);
+
+  if (!mounted || typeof document === 'undefined') {
+    return null;
+  }
+
+  return createPortal(
     <AnimatePresence>
       {isAttachmentSheetOpen && (
-        <>
-          {/* Smooth Dimmed Backdrop */}
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm cursor-pointer"
+        <div className="fixed inset-0 z-[120] pointer-events-none">
+          {/* Fullscreen transparent touch/click dismiss overlay - allows tapping anywhere to close without blacking out the input box */}
+          <div 
+            className="fixed inset-0 pointer-events-auto bg-transparent cursor-pointer"
             onClick={() => setIsAttachmentSheetOpen(false)}
             onTouchStart={() => setIsAttachmentSheetOpen(false)}
+            aria-hidden="true"
           />
-          {/* Floating Popover Card */}
+
+          {/* Floating Popover Card with smooth scale/morph animation emerging from the plus button */}
           <motion.div
-            variants={slideHorizontalVariants}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-            transition={{ type: "spring", damping: 26, stiffness: 340 }}
-            className="fixed bottom-[85px] left-3 sm:left-6 z-[100] w-[230px] sm:w-[250px] bg-[#18191c] border border-zinc-800 rounded-2xl p-2 backdrop-blur-xl select-none font-sans shadow-2xl"
+            initial={{ opacity: 0, scale: 0.15, y: 15 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.15, y: 15 }}
+            transition={{
+              type: "spring",
+              damping: 24,
+              stiffness: 350,
+              mass: 0.7
+            }}
+            style={{ transformOrigin: "bottom left" }}
+            className="fixed bottom-[85px] left-3 sm:left-6 pointer-events-auto w-[230px] sm:w-[250px] bg-[#18191c] border border-zinc-800 rounded-2xl p-2 backdrop-blur-xl select-none font-sans shadow-2xl origin-bottom-left"
           >
             <div className="flex flex-col gap-1">
               {/* Option 1: Camera */}
@@ -94,9 +119,10 @@ export const AttachmentSheet = React.memo(function AttachmentSheet({
               </button>
             </div>
           </motion.div>
-        </>
+        </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 });
 

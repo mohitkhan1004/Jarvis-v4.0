@@ -1,11 +1,12 @@
-import { useState, useRef, MutableRefObject, RefObject, Dispatch, SetStateAction } from 'react';
+import { useState, useRef, useEffect, MutableRefObject, RefObject, Dispatch, SetStateAction } from 'react';
 import { Message, ScheduledTask } from '../types';
 import { deleteChatMessageFromCloud } from '../services/cloudSync';
 import { formatCurrentMemoryTimestamp } from '../utils/memoryHelpers';
-import { detectSchedulingIntent, createScheduledTask } from '../utils/scheduleHelper';
 import { getDriveToken, getGmailToken, getCalendarToken } from '../firebase';
+import { ThinkingModeKey, ThinkingLevelChoice, DEFAULT_THINKING_LEVELS, getModeThinkingKey } from '../config/models';
 
 export interface UseJarvisAIProps {
+  thinkingByMode?: Record<ThinkingModeKey, ThinkingLevelChoice>;
   nicknameMemory: string;
   occupationMemory: string;
   moreAboutUser: string;
@@ -19,6 +20,9 @@ export interface UseJarvisAIProps {
   scheduledTasks?: ScheduledTask[];
   setScheduledTasks?: Dispatch<SetStateAction<ScheduledTask[]>>;
   onScheduledTaskCreated?: (task: ScheduledTask) => void;
+  onScheduledTaskUpdated?: (taskId: string, changes: Partial<ScheduledTask>) => void;
+  onScheduledTaskDeleted?: (taskId: string) => void;
+  onScheduledTasksCleared?: () => void;
   onMemoryCreated?: (memoryText: string) => void;
 
   messages: Message[];
@@ -61,7 +65,7 @@ export interface UseJarvisAIProps {
   updateAndSyncChatHistory: (updater: (prev: any[]) => any[]) => void;
   setFaceEmotion: Dispatch<SetStateAction<string>>;
   setFaceStatus: Dispatch<SetStateAction<"idle" | "listening" | "thinking" | "speaking" | "sleeping" | "processing" | "off">>;
-  fetchWithApiKeyPool: (url: string, bodyData: any) => Promise<Response>;
+  fetchWithApiKeyPool: (url: string, bodyData: any, signal?: AbortSignal) => Promise<Response>;
   detectEmotionFromText: (text: string) => string;
   processAndStripBehaviorUpdates: (text: string) => string;
   getJarvisSystemPrompt: (base: string, isPdf: boolean) => string;
@@ -73,10 +77,13 @@ export interface UseJarvisAIProps {
   webSearchEnabled?: boolean;
   setWebSearchEnabled: Dispatch<SetStateAction<boolean>>;
   chatHistoryItems: any[];
+  setChatHistoryItems?: Dispatch<SetStateAction<any[]>>;
   isPlaceholderTitle: (text: string) => boolean;
   activeSessionIdRef: MutableRefObject<string | null>;
   expertThinkingLevel?: "low" | "medium" | "high";
   workspaceToken?: string | null;
+  jarvisBehaviorRules?: { id: string; rule: string; timestamp: string }[];
+  setJarvisBehaviorRules?: Dispatch<SetStateAction<{ id: string; rule: string; timestamp: string }[]>>;
 }
 
 export function useJarvisAI(props: UseJarvisAIProps) {
@@ -98,13 +105,24 @@ export function useJarvisAI(props: UseJarvisAIProps) {
     setApiQuotaExceeded, updateAndSyncChatHistory,
     setFaceEmotion, setFaceStatus, fetchWithApiKeyPool, detectEmotionFromText, processAndStripBehaviorUpdates,
     getJarvisSystemPrompt, getLanguageMandatePrompt, lastExtractedMemoryRef, showToast,
-    setActiveMsgMenuId, setMsgMenuPos, webSearchEnabled = true, setWebSearchEnabled, chatHistoryItems, isPlaceholderTitle,
+    setActiveMsgMenuId, setMsgMenuPos, webSearchEnabled = true, setWebSearchEnabled, chatHistoryItems, setChatHistoryItems, isPlaceholderTitle,
     activeSessionIdRef,
     nicknameMemory, occupationMemory, moreAboutUser, jarvisToneRef, editRequestId, executeLocalCommand, clearAttachment, activeChatTag, setActiveChatTag, setJarvisMemories,
-    expertThinkingLevel = "high",
-    scheduledTasks, setScheduledTasks, onScheduledTaskCreated, onMemoryCreated,
+    expertThinkingLevel = "medium",
+    thinkingByMode,
+    scheduledTasks, setScheduledTasks, onScheduledTaskCreated, onScheduledTaskUpdated, onScheduledTaskDeleted, onScheduledTasksCleared, onMemoryCreated,
     workspaceToken,
+    jarvisBehaviorRules,
+    setJarvisBehaviorRules,
   } = props;
+
+  const getThinkingLevelForMode = (mode?: string): "low" | "medium" | "high" => {
+    const key = getModeThinkingKey(mode);
+    if (thinkingByMode && thinkingByMode[key]) {
+      return thinkingByMode[key];
+    }
+    return DEFAULT_THINKING_LEVELS[key];
+  };
 
   const getTokens = (queryText?: string) => {
     const uid = auth?.currentUser?.uid;
@@ -130,7 +148,24 @@ export function useJarvisAI(props: UseJarvisAIProps) {
 
   const titlingSessionIdsRef = useRef<Set<string>>(new Set());
   const activeRequestIdRef = useRef<string | null>(null);
+  const activeControllerRef = useRef<AbortController | null>(null);
+  const lastSentTextRef = useRef<string>("");
   const completedRequestIdsRef = useRef<Set<string>>(new Set());
+  const revealTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const revealFinalizerRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (revealTimerRef.current) {
+        clearInterval(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      if (revealFinalizerRef.current) {
+        revealFinalizerRef.current();
+        revealFinalizerRef.current = null;
+      }
+    };
+  }, []);
 
 const generateAiTitleForSession = async (sessionId: string, userMsgText: string, assistantReplyText?: string) => {
     if (!sessionId || titlingSessionIdsRef.current.has(sessionId)) return;
@@ -194,6 +229,15 @@ const handleRetryMessage = async (
 
     setInputText("");
     setFaceStatus("thinking");
+
+    if (revealTimerRef.current) {
+      clearInterval(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    if (revealFinalizerRef.current) {
+      revealFinalizerRef.current();
+      revealFinalizerRef.current = null;
+    }
 
     let targetSessionId = activeSessionId;
     if (!targetSessionId) {
@@ -265,13 +309,14 @@ const handleRetryMessage = async (
         mode: effectiveMode,
         isWebSearch: isWebSearchActive,
         webSearchEnabled: isWebSearchActive,
-        thinkingLevel: expertThinkingLevel,
+        thinkingLevel: getThinkingLevelForMode(effectiveMode),
         useThinking: Boolean(options?.useThinking),
         forceFlashImage: Boolean(options?.forceFlashImage),
         attachment: tempAttachment,
         attachmentType: tempType,
         chatHistory: historyForApi,
         location: userLocation,
+        scheduledTasks: (scheduledTasks || []).filter(t => t.status === "pending" && t.expiresAt > Date.now()).slice(0, 50).map(t => ({ id: t.id, title: t.title, targetTime: t.targetTime, status: t.status })),
         baseStyleTone: baseStyleTone,
         customInstructions: customInstructions,
         nicknameMemory: nicknameMemory,
@@ -311,50 +356,147 @@ const handleRetryMessage = async (
 
       const data = await response.json();
       if (data.status === "success") {
+        if (data.scheduledTaskActions && Array.isArray(data.scheduledTaskActions)) {
+          for (const action of data.scheduledTaskActions) {
+            if (action.type === "create" && action.task) {
+              onScheduledTaskCreated?.(action.task);
+              showToast(`Scheduled: ${action.task.title}`);
+            } else if (action.type === "update" && action.taskId && action.changes) {
+              onScheduledTaskUpdated?.(action.taskId, action.changes);
+            } else if (action.type === "delete" && action.taskId) {
+              onScheduledTaskDeleted?.(action.taskId);
+            } else if (action.type === "clear") {
+              onScheduledTasksCleared?.();
+            }
+          }
+        }
+        if (data.memoryCreated && data.memoryCreated.text) {
+          const memText = String(data.memoryCreated.text).trim();
+          const existed = jarvisMemories.some(m => m.text.toLowerCase() === memText.toLowerCase());
+          if (!existed) {
+            const newMemory = {
+              id: data.memoryCreated.id || `mem-${Date.now()}`,
+              text: memText,
+              createdAt: data.memoryCreated.createdAt || Date.now(),
+              timestamp: formatCurrentMemoryTimestamp(new Date(data.memoryCreated.createdAt || Date.now()))
+            };
+            setJarvisMemories(prev => [newMemory, ...prev]);
+          }
+        }
+        if (data.behaviorUpdated && data.behaviorUpdated.rule && setJarvisBehaviorRules) {
+          const ruleText = String(data.behaviorUpdated.rule).trim();
+          if (ruleText) {
+            setJarvisBehaviorRules(prev => {
+              const existed = prev.some(r => r.rule.toLowerCase() === ruleText.toLowerCase());
+              if (existed) return prev;
+              const newRule = {
+                id: data.behaviorUpdated.id || `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                rule: ruleText,
+                timestamp: data.behaviorUpdated.timestamp || new Date().toLocaleDateString(),
+              };
+              return [newRule, ...prev];
+            });
+          }
+        }
         const processedReply = processAndStripBehaviorUpdates(data.reply);
-        const jarvisMsg: Message = {
-          id: requestId, // Use the same ID as placeholder
-          sender: "jarvis",
-          text: processedReply,
+        const baseMsg = {
           attachment: data.imageUrl || undefined,
           attachmentType: data.imageUrl ? "image/jpg" : undefined,
+          generatedFile: data.generatedFile || undefined,
           modelUsed: data.model,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          savedMemoryText: lastExtractedMemoryRef.current || undefined,
-          generationStatus: undefined,
+          savedMemoryText: data.memoryCreated?.text || lastExtractedMemoryRef.current || undefined,
           sources: data.sources || undefined,
           searchQueries: data.searchQueries || undefined,
         };
 
-        updateAndSyncChatHistory((prev) => {
-          const currentItem = prev.find((item) => item.id === targetSessionId);
-          if (currentItem) {
-            const currentMessages = currentItem.messages || [];
-            const nextMessages = currentMessages.map(m => m.id === requestId ? jarvisMsg : m);
-            const updatedItem = {
-              ...currentItem,
-              messages: nextMessages,
-            };
-            const filtered = prev.filter((item) => item.id !== targetSessionId);
-            return [updatedItem, ...filtered];
-          }
-          return prev;
-        });
+        const words = processedReply.split(" ");
+        let currentTextAccumulator = "";
+        let wordIndex = 0;
+        const interval = Math.max(10, Math.min(32, Math.round(1500 / Math.max(1, words.length))));
 
-        const currSess = chatHistoryItems.find((item) => item.id === targetSessionId);
-        if (!currSess || isPlaceholderTitle(currSess.text)) {
-          generateAiTitleForSession(targetSessionId!, promptText, jarvisMsg.text);
+        const updateMessageText = (text: string, isDone = false) => {
+          const jarvisMsg: Message = {
+            ...baseMsg,
+            id: requestId,
+            sender: "jarvis",
+            text,
+            generationStatus: isDone ? undefined : ("generating" as any)
+          } as Message;
+
+          setMessages((prev) => prev.map(m => m.id === requestId ? jarvisMsg : m));
+
+          if (isDone) {
+            updateAndSyncChatHistory((prev) => {
+              const currentItem = prev.find((item) => item.id === targetSessionId);
+              if (currentItem) {
+                const currentMessages = currentItem.messages || [];
+                const nextMessages = currentMessages.map(m => m.id === requestId ? jarvisMsg : m);
+                const updatedItem = {
+                  ...currentItem,
+                  messages: nextMessages,
+                };
+                const filtered = prev.filter((item) => item.id !== targetSessionId);
+                return [updatedItem, ...filtered];
+              }
+              return prev;
+            });
+          } else {
+            setChatHistoryItems?.((prev) => {
+              const currentItem = prev.find((item) => item.id === targetSessionId);
+              if (currentItem) {
+                const currentMessages = currentItem.messages || [];
+                const nextMessages = currentMessages.map(m => m.id === requestId ? jarvisMsg : m);
+                const updatedItem = {
+                  ...currentItem,
+                  messages: nextMessages,
+                };
+                const filtered = prev.filter((item) => item.id !== targetSessionId);
+                return [updatedItem, ...filtered];
+              }
+              return prev;
+            });
+          }
+        };
+
+        if (revealTimerRef.current) {
+          clearInterval(revealTimerRef.current);
+          revealTimerRef.current = null;
+        }
+        if (revealFinalizerRef.current) {
+          revealFinalizerRef.current();
+          revealFinalizerRef.current = null;
         }
 
-        setActiveSessionId((currentActiveId) => {
-          if (currentActiveId === targetSessionId) {
-            setMessages((prev) => prev.map(m => m.id === requestId ? jarvisMsg : m));
-            const detected = detectEmotionFromText(processedReply);
-            setFaceEmotion(detected);
-            setFaceStatus("idle");
+        const finalizeThisReveal = () => {
+          updateMessageText(processedReply, true);
+
+          const currSess = chatHistoryItems.find((item) => item.id === targetSessionId);
+          if (!currSess || isPlaceholderTitle(currSess.text)) {
+            generateAiTitleForSession(targetSessionId!, promptText, processedReply);
           }
-          return currentActiveId;
-        });
+
+          const detected = detectEmotionFromText(processedReply);
+          setFaceEmotion(detected);
+          setFaceStatus("idle");
+        };
+        revealFinalizerRef.current = finalizeThisReveal;
+
+        const timer = setInterval(() => {
+          if (wordIndex < words.length) {
+            currentTextAccumulator += (wordIndex === 0 ? "" : " ") + words[wordIndex];
+            updateMessageText(currentTextAccumulator, false);
+            wordIndex++;
+          } else {
+            clearInterval(timer);
+            if (revealTimerRef.current === timer) {
+              revealTimerRef.current = null;
+              revealFinalizerRef.current = null;
+            }
+            finalizeThisReveal();
+          }
+        }, interval);
+        revealTimerRef.current = timer;
       } else {
         const isQuota = data.message?.toLowerCase().includes("quota") || data.message?.toLowerCase().includes("429") || data.message?.toLowerCase().includes("exhausted");
         if (isQuota) {
@@ -443,6 +585,7 @@ const handleRetryMessage = async (
   }
 
 const handleSendMessage = async (customText?: any, customAttachment?: string, customAttachmentType?: string) => {
+    if (messages.some((m: any) => m.generationStatus === "generating")) return;
     if (isSendingRef.current) return;
     isSendingRef.current = true;
     setIsSending(true);
@@ -522,11 +665,22 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
 
     if (!currentText.trim() && !currentAttachment) return;
 
+    lastSentTextRef.current = currentText;
+
     // Instant clear of message box to create an ultra-snappy feedback (just like Gemini)
     setInputText("");
     if (textareaRef.current) {
       textareaRef.current.value = "";
       textareaRef.current.style.height = "20px";
+    }
+
+    if (revealTimerRef.current) {
+      clearInterval(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    if (revealFinalizerRef.current) {
+      revealFinalizerRef.current();
+      revealFinalizerRef.current = null;
     }
 
     const lastAttachment = attachmentItems.length > 0 ? attachmentItems[attachmentItems.length - 1] : null;
@@ -599,57 +753,6 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         const tempAttachment = updatedUserMsg.attachment;
         const tempType = updatedUserMsg.attachmentType;
 
-        // Auto-detect memories in edited message as well (e.g. "remember this", "memorize that")
-        const lowerText = currentText.toLowerCase();
-        let matchFound = false;
-        let extractedMem = "";
-        const captureSuffixes = [
-          "remember that ", "remember to ", "remember my ", "remember me ", "remember, ", "remember ",
-          "memorize that ", "memorize this ", "memorize my ", "memorize ", "save memory: "
-        ];
-        for (const prefix of captureSuffixes) {
-          if (lowerText.includes(prefix)) {
-            matchFound = true;
-            const pIdx = lowerText.indexOf(prefix);
-            extractedMem = currentText.slice(pIdx + prefix.length).trim();
-            break;
-          }
-        }
-        if (!matchFound) {
-          const generalTriggers = ["memorize it", "remember it", "remember that", "memorize that", "memorize this", "remember this"];
-          for (const kw of generalTriggers) {
-            if (lowerText.includes(kw)) {
-              matchFound = true;
-              const gIdx = lowerText.indexOf(kw);
-              const preceding = currentText.slice(0, gIdx).trim();
-              extractedMem = preceding.replace(/[,.-:\s]+$/, "").trim() || currentText;
-              break;
-            }
-          }
-        }
-
-        let savedMemoryTextForEdit: string | undefined = undefined;
-        if (matchFound) {
-          const finalMemText = extractedMem || currentText;
-          if (finalMemText.trim().length > 2) {
-            const cleanedMem = finalMemText.trim().replace(/^[:-\s]+/, "").replace(/^(that|this)\s+/i, "").trim();
-            if (cleanedMem) {
-              const existed = jarvisMemories.some(m => m.text.toLowerCase() === cleanedMem.toLowerCase());
-              if (!existed) {
-                const now = new Date();
-                const newMemory = {
-                  id: `mem-${now.getTime()}`,
-                  text: cleanedMem,
-                  createdAt: now.getTime(),
-                  timestamp: formatCurrentMemoryTimestamp(now)
-                };
-                setJarvisMemories(prev => [newMemory, ...prev]);
-              }
-              savedMemoryTextForEdit = cleanedMem;
-            }
-          }
-        }
-
         // Also inject into background history
         updateAndSyncChatHistory((prev) => {
           const currentItem = prev.find((item) => item.id === targetSessionId);
@@ -682,11 +785,12 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
             mode: activeChatMode,
             isWebSearch: Boolean(webSearchEnabled),
             webSearchEnabled: Boolean(webSearchEnabled),
-            thinkingLevel: expertThinkingLevel,
+            thinkingLevel: getThinkingLevelForMode(activeChatMode),
             attachment: tempAttachment,
             attachmentType: tempType,
             chatHistory: messages.slice(0, idx), // history up to this edited message
             location: userLocation,
+            scheduledTasks: (scheduledTasks || []).filter(t => t.status === "pending" && t.expiresAt > Date.now()).slice(0, 50).map(t => ({ id: t.id, title: t.title, targetTime: t.targetTime, status: t.status })),
             baseStyleTone: baseStyleTone,
             customInstructions: customInstructions,
             nicknameMemory: nicknameMemory,
@@ -730,53 +834,149 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
 
           const data = await response.json();
           if (data.status === "success") {
+            if (data.scheduledTaskActions && Array.isArray(data.scheduledTaskActions)) {
+              for (const action of data.scheduledTaskActions) {
+                if (action.type === "create" && action.task) {
+                  onScheduledTaskCreated?.(action.task);
+                  showToast(`Scheduled: ${action.task.title}`);
+                } else if (action.type === "update" && action.taskId && action.changes) {
+                  onScheduledTaskUpdated?.(action.taskId, action.changes);
+                } else if (action.type === "delete" && action.taskId) {
+                  onScheduledTaskDeleted?.(action.taskId);
+                } else if (action.type === "clear") {
+                  onScheduledTasksCleared?.();
+                }
+              }
+            }
+            if (data.memoryCreated && data.memoryCreated.text) {
+              const memText = String(data.memoryCreated.text).trim();
+              const existed = jarvisMemories.some(m => m.text.toLowerCase() === memText.toLowerCase());
+              if (!existed) {
+                const newMemory = {
+                  id: data.memoryCreated.id || `mem-${Date.now()}`,
+                  text: memText,
+                  createdAt: data.memoryCreated.createdAt || Date.now(),
+                  timestamp: formatCurrentMemoryTimestamp(new Date(data.memoryCreated.createdAt || Date.now()))
+                };
+                setJarvisMemories(prev => [newMemory, ...prev]);
+              }
+            }
+            if (data.behaviorUpdated && data.behaviorUpdated.rule && setJarvisBehaviorRules) {
+              const ruleText = String(data.behaviorUpdated.rule).trim();
+              if (ruleText) {
+                setJarvisBehaviorRules(prev => {
+                  const existed = prev.some(r => r.rule.toLowerCase() === ruleText.toLowerCase());
+                  if (existed) return prev;
+                  const newRule = {
+                    id: data.behaviorUpdated.id || `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                    rule: ruleText,
+                    timestamp: data.behaviorUpdated.timestamp || new Date().toLocaleDateString(),
+                  };
+                  return [newRule, ...prev];
+                });
+              }
+            }
             const processedReply = processAndStripBehaviorUpdates(data.reply);
-            const jarvisMsg: Message = {
-              id: editReplyId,
-              sender: "jarvis",
-              text: processedReply,
+            const baseMsg = {
               attachment: data.imageUrl || undefined,
               attachmentType: data.imageUrl ? "image/jpg" : undefined,
+              generatedFile: data.generatedFile || undefined,
               modelUsed: data.model,
               timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              savedMemoryText: lastExtractedMemoryRef.current || savedMemoryTextForEdit || undefined,
-              generationStatus: undefined,
+              savedMemoryText: data.memoryCreated?.text || lastExtractedMemoryRef.current || undefined,
               sources: data.sources || undefined,
               searchQueries: data.searchQueries || undefined,
             };
 
-            updateAndSyncChatHistory((prev) => {
-              const currentItem = prev.find((item) => item.id === targetSessionId);
-              if (currentItem) {
-                const currentMessages = currentItem.messages || [];
-                const nextMessages = currentMessages.map(m => m.id === editReplyId ? jarvisMsg : m);
-                const updatedItem = {
-                  ...currentItem,
-                  messages: nextMessages,
-                };
-                const filtered = prev.filter((item) => item.id !== targetSessionId);
-                return [updatedItem, ...filtered];
-              }
-              return prev;
-            });
+            const words = processedReply.split(" ");
+            let currentTextAccumulator = "";
+            let wordIndex = 0;
+            const interval = Math.max(10, Math.min(32, Math.round(1500 / Math.max(1, words.length))));
 
-            // If editing the first message or if title is generic, re-generate title
-            if (idx === 0) {
-              const currSess = chatHistoryItems.find((item) => item.id === targetSessionId);
-              if (!currSess || isPlaceholderTitle(currSess.text) || currSess.text === "New Dialogue") {
-                generateAiTitleForSession(targetSessionId!, currentText, jarvisMsg.text);
+            const updateMessageText = (text: string, isDone = false) => {
+              const jarvisMsg: Message = {
+                ...baseMsg,
+                id: editReplyId,
+                sender: "jarvis",
+                text,
+                generationStatus: isDone ? undefined : ("generating" as any)
+              } as Message;
+
+              setMessages((prev) => prev.map(m => m.id === editReplyId ? jarvisMsg : m));
+
+              if (isDone) {
+                updateAndSyncChatHistory((prev) => {
+                  const currentItem = prev.find((item) => item.id === targetSessionId);
+                  if (currentItem) {
+                    const currentMessages = currentItem.messages || [];
+                    const nextMessages = currentMessages.map(m => m.id === editReplyId ? jarvisMsg : m);
+                    const updatedItem = {
+                      ...currentItem,
+                      messages: nextMessages,
+                    };
+                    const filtered = prev.filter((item) => item.id !== targetSessionId);
+                    return [updatedItem, ...filtered];
+                  }
+                  return prev;
+                });
+              } else {
+                setChatHistoryItems?.((prev) => {
+                  const currentItem = prev.find((item) => item.id === targetSessionId);
+                  if (currentItem) {
+                    const currentMessages = currentItem.messages || [];
+                    const nextMessages = currentMessages.map(m => m.id === editReplyId ? jarvisMsg : m);
+                    const updatedItem = {
+                      ...currentItem,
+                      messages: nextMessages,
+                    };
+                    const filtered = prev.filter((item) => item.id !== targetSessionId);
+                    return [updatedItem, ...filtered];
+                  }
+                  return prev;
+                });
               }
+            };
+
+            if (revealTimerRef.current) {
+              clearInterval(revealTimerRef.current);
+              revealTimerRef.current = null;
+            }
+            if (revealFinalizerRef.current) {
+              revealFinalizerRef.current();
+              revealFinalizerRef.current = null;
             }
 
-            setActiveSessionId((currentActiveId) => {
-              if (currentActiveId === targetSessionId) {
-                setMessages((prev) => prev.map(m => m.id === editReplyId ? jarvisMsg : m));
-                const detected = detectEmotionFromText(processedReply);
-                setFaceEmotion(detected);
-                setFaceStatus("idle");
+            const finalizeThisReveal = () => {
+              updateMessageText(processedReply, true);
+
+              if (idx === 0) {
+                const currSess = chatHistoryItems.find((item) => item.id === targetSessionId);
+                if (!currSess || isPlaceholderTitle(currSess.text) || currSess.text === "New Dialogue") {
+                  generateAiTitleForSession(targetSessionId!, currentText, processedReply);
+                }
               }
-              return currentActiveId;
-            });
+
+              const detected = detectEmotionFromText(processedReply);
+              setFaceEmotion(detected);
+              setFaceStatus("idle");
+            };
+            revealFinalizerRef.current = finalizeThisReveal;
+
+            const timer = setInterval(() => {
+              if (wordIndex < words.length) {
+                currentTextAccumulator += (wordIndex === 0 ? "" : " ") + words[wordIndex];
+                updateMessageText(currentTextAccumulator, false);
+                wordIndex++;
+              } else {
+                clearInterval(timer);
+                if (revealTimerRef.current === timer) {
+                  revealTimerRef.current = null;
+                  revealFinalizerRef.current = null;
+                }
+                finalizeThisReveal();
+              }
+            }, interval);
+            revealTimerRef.current = timer;
           } else {
             const isQuota = data.message?.toLowerCase().includes("quota") || data.message?.toLowerCase().includes("429") || data.message?.toLowerCase().includes("exhausted");
             if (isQuota) {
@@ -920,75 +1120,6 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
       // Since image/video/canvas generation endpoints are not fully implemented, we route the message to normal Gemini chat.
     }
 
-    // Auto-detect memories trigger words like "memorize it", "remember it", "remember that", etc.
-    const lowerText = currentText.toLowerCase();
-    let matchFound = false;
-    let extractedMem = "";
-
-    // 1. Explicit triggers with suffix capture
-    const captureSuffixes = [
-      "remember that ", "remember to ", "remember my ", "remember me ", "remember, ", "remember ",
-      "memorize that ", "memorize this ", "memorize my ", "memorize ", "save memory: "
-    ];
-    
-    for (const prefix of captureSuffixes) {
-      if (lowerText.includes(prefix)) {
-        matchFound = true;
-        const idx = lowerText.indexOf(prefix);
-        extractedMem = currentText.slice(idx + prefix.length).trim();
-        break;
-      }
-    }
-
-    // 2. Trailing or general trigger phrases (e.g. "..., remember it" or "..., memorize this")
-    if (!matchFound) {
-      const generalTriggers = ["memorize it", "remember it", "remember that", "memorize that", "memorize this", "remember this"];
-      for (const kw of generalTriggers) {
-        if (lowerText.includes(kw)) {
-          matchFound = true;
-          const idx = lowerText.indexOf(kw);
-          const preceding = currentText.slice(0, idx).trim();
-          extractedMem = preceding.replace(/[,.-:\s]+$/, "").trim() || currentText;
-          break;
-        }
-      }
-    }
-
-    let savedMemoryTextForResponse: string | undefined = undefined;
-
-    if (matchFound) {
-      const finalMemText = extractedMem || currentText;
-      if (finalMemText.trim().length > 2) {
-        const cleanedMem = finalMemText.trim().replace(/^[:-\s]+/, "").replace(/^(that|this)\s+/i, "").trim();
-        if (cleanedMem) {
-          const existed = jarvisMemories.some(m => m.text.toLowerCase() === cleanedMem.toLowerCase());
-          if (!existed) {
-            const now = new Date();
-            const newMemory = {
-              id: `mem-${now.getTime()}`,
-              text: cleanedMem,
-              createdAt: now.getTime(),
-              timestamp: formatCurrentMemoryTimestamp(now)
-            };
-            setJarvisMemories(prev => [newMemory, ...prev]);
-          }
-          savedMemoryTextForResponse = cleanedMem;
-        }
-      }
-    }
-
-    // Auto-detect scheduled tasks / ephemeral memory intents (e.g. "কালকে আমি পড়তে যাবো সকাল সাতটার সময়")
-    const detectedSchedule = detectSchedulingIntent(currentText);
-    if (detectedSchedule && onScheduledTaskCreated) {
-      const newTask = createScheduledTask(
-        detectedSchedule.title,
-        detectedSchedule.targetTime,
-        detectedSchedule.estimatedHours
-      );
-      onScheduledTaskCreated(newTask);
-      showToast(`⏰ Scheduled: ${newTask.title}`);
-    }
-
     const memoriesPromptSection = isReferenceMemories && jarvisMemories.length > 0
       ? `\n\n[PERSISTENT CORE MEMORIES (These are details user told you to "memorize" or "remember". Use them to recognize the user, recall details they told you to remember, and reply with relevant context to show that you remember!):]\n${jarvisMemories.map(m => `- ${m.text}`).join("\n")}`
       : "";
@@ -999,6 +1130,9 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
           .map((t: any) => `- "${t.title}" (Scheduled for: ${t.targetTime || 'Upcoming'}, Status: ${t.status || 'pending'})`)
           .join("\n")}\nIf the user asks about their schedule, what study plans or upcoming events they have, refer directly to this list!`
       : "";
+
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
 
     // Create a deterministic placeholder ID so we only update this specific message
     const requestId = "jarvis-reply-" + Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9);
@@ -1037,11 +1171,12 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         mode: activeChatMode,
         isWebSearch: Boolean(webSearchEnabled),
         webSearchEnabled: Boolean(webSearchEnabled),
-        thinkingLevel: expertThinkingLevel,
+        thinkingLevel: getThinkingLevelForMode(activeChatMode),
         attachment: tempAttachment,
         attachmentType: tempType,
         chatHistory: messages,
         location: userLocation,
+        scheduledTasks: (scheduledTasks || []).filter(t => t.status === "pending" && t.expiresAt > Date.now()).slice(0, 50).map(t => ({ id: t.id, title: t.title, targetTime: t.targetTime, status: t.status })),
         baseStyleTone: baseStyleTone,
         customInstructions: customInstructions,
         nicknameMemory: nicknameMemory,
@@ -1074,7 +1209,7 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         - Maintain emotional awareness, adaptiveness, and a warm human-like tone.
         
         ${getLanguageMandatePrompt(textLanguage, false)}${memoriesPromptSection}${scheduledTasksPromptSection}`, false)
-      });
+      }, controller.signal);
 
       // Guard: check if this requestId has already been processed
       if (completedRequestIdsRef.current.has(requestId)) {
@@ -1085,6 +1220,48 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
 
       const data = await response.json();
       if (data.status === "success") {
+        if (data.scheduledTaskActions && Array.isArray(data.scheduledTaskActions)) {
+          for (const action of data.scheduledTaskActions) {
+            if (action.type === "create" && action.task) {
+              onScheduledTaskCreated?.(action.task);
+              showToast(`Scheduled: ${action.task.title}`);
+            } else if (action.type === "update" && action.taskId && action.changes) {
+              onScheduledTaskUpdated?.(action.taskId, action.changes);
+            } else if (action.type === "delete" && action.taskId) {
+              onScheduledTaskDeleted?.(action.taskId);
+            } else if (action.type === "clear") {
+              onScheduledTasksCleared?.();
+            }
+          }
+        }
+        if (data.memoryCreated && data.memoryCreated.text) {
+          const memText = String(data.memoryCreated.text).trim();
+          const existed = jarvisMemories.some(m => m.text.toLowerCase() === memText.toLowerCase());
+          if (!existed) {
+            const newMemory = {
+              id: data.memoryCreated.id || `mem-${Date.now()}`,
+              text: memText,
+              createdAt: data.memoryCreated.createdAt || Date.now(),
+              timestamp: formatCurrentMemoryTimestamp(new Date(data.memoryCreated.createdAt || Date.now()))
+            };
+            setJarvisMemories(prev => [newMemory, ...prev]);
+          }
+        }
+        if (data.behaviorUpdated && data.behaviorUpdated.rule && setJarvisBehaviorRules) {
+          const ruleText = String(data.behaviorUpdated.rule).trim();
+          if (ruleText) {
+            setJarvisBehaviorRules(prev => {
+              const existed = prev.some(r => r.rule.toLowerCase() === ruleText.toLowerCase());
+              if (existed) return prev;
+              const newRule = {
+                id: data.behaviorUpdated.id || `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                rule: ruleText,
+                timestamp: data.behaviorUpdated.timestamp || new Date().toLocaleDateString(),
+              };
+              return [newRule, ...prev];
+            });
+          }
+        }
         const processedReply = processAndStripBehaviorUpdates(data.reply);
         const jarvisMsg: Message = {
           id: requestId, // Use the same ID as placeholder
@@ -1092,9 +1269,10 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
           text: processedReply,
           attachment: data.imageUrl || undefined,
           attachmentType: data.imageUrl ? "image/jpg" : undefined,
+          generatedFile: data.generatedFile || undefined,
           modelUsed: data.model,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          savedMemoryText: lastExtractedMemoryRef.current || savedMemoryTextForResponse || undefined,
+          savedMemoryText: data.memoryCreated?.text || lastExtractedMemoryRef.current || undefined,
           generationStatus: undefined, // Clear placeholder status
           sources: data.sources || undefined,
           searchQueries: data.searchQueries || undefined,
@@ -1178,6 +1356,9 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         });
       }
     } catch (err: any) {
+      if (err?.name === "AbortError") {
+        return;
+      }
       const errMsg: Message = {
         id: requestId, // Use the placeholder ID
         sender: "jarvis",
@@ -1209,6 +1390,9 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
         return currentActiveId;
       });
     } finally {
+      if (activeControllerRef.current === controller) {
+        activeControllerRef.current = null;
+      }
       if (activeSessionIdRef.current === targetSessionId) {
         setFaceStatus("idle");
       }
@@ -1223,11 +1407,52 @@ const _handleSendMessageInternal = async (customText?: any, customAttachment?: s
     }
   }
 
+  const stopActiveRequest = () => {
+    if (activeControllerRef.current) {
+      activeControllerRef.current.abort();
+      activeControllerRef.current = null;
+    }
+
+    const targetReqId = activeRequestIdRef.current;
+    if (targetReqId) {
+      setMessages((prev) => prev.filter((m) => m.id !== targetReqId));
+
+      const targetSessionId = activeSessionIdRef.current || activeSessionId;
+      if (targetSessionId) {
+        updateAndSyncChatHistory((prev) => {
+          const currentItem = prev.find((item) => item.id === targetSessionId);
+          if (currentItem) {
+            const currentMessages = currentItem.messages || [];
+            const nextMessages = currentMessages.filter((m) => m.id !== targetReqId);
+            const updatedItem = {
+              ...currentItem,
+              messages: nextMessages,
+            };
+            const filtered = prev.filter((item) => item.id !== targetSessionId);
+            return [updatedItem, ...filtered];
+          }
+          return prev;
+        });
+      }
+      activeRequestIdRef.current = null;
+    }
+
+    if (lastSentTextRef.current) {
+      setInputText(lastSentTextRef.current);
+      lastSentTextRef.current = "";
+    }
+
+    isSendingRef.current = false;
+    setIsSending(false);
+    setFaceStatus("idle");
+    console.info("[Stop] request cancelled by user");
+  };
 
   return {
     generateAiTitleForSession,
     handleRetryMessage,
     handleSendMessage,
+    stopActiveRequest,
     handleShareMessage,
     handleBranchNewChat,
     handleUseThinking,

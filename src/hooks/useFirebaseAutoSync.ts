@@ -16,6 +16,10 @@ export function useFirebaseAutoSync(params: any) {
 
   const prevChatHistoryRef = useRef<any[]>(chatHistoryItems);
 
+  const seedChatSyncSnapshot = (items: any[]) => {
+    prevChatHistoryRef.current = Array.isArray(items) ? [...items] : [];
+  };
+
   // Real-time Cloud Backup core triggers using entered Google Identity Gmail (Debounced)
   useEffect(() => {
     const backupKey = (gmail || "").trim() || username;
@@ -137,4 +141,6 @@ export function useFirebaseAutoSync(params: any) {
 
     prevChatHistoryRef.current = chatHistoryItems;
   }, [chatHistoryItems, backupEnabled, username, gmail, googleUser]);
+
+  return { seedChatSyncSnapshot };
 }

@@ -36,6 +36,13 @@ export interface Message {
   isLiveTranscript?: boolean;
   sources?: ExtractedSource[];
   searchQueries?: string[];
+  generatedFile?: {
+    id: string;
+    format: "pdf";
+    title: string;
+    content: string;
+    createdAt: number;
+  };
 }
 
 export interface ChatHistoryItem {

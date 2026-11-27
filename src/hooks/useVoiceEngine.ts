@@ -181,6 +181,7 @@ export interface UseVoiceEngineProps {
   scheduledTasks?: any[];
   onScheduledTaskCreated?: (task: any) => void;
   onMemoryCreated?: (memoryText: string) => void;
+  onBehaviorUpdated?: (behavior: { id: string; rule: string; timestamp: string }) => void;
 }
 
 export function useVoiceEngine(props: UseVoiceEngineProps) {
@@ -255,7 +256,13 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     scheduledTasks,
     onScheduledTaskCreated,
     onMemoryCreated,
+    onBehaviorUpdated,
   } = props;
+
+  const onBehaviorUpdatedRef = useRef(onBehaviorUpdated);
+  useEffect(() => {
+    onBehaviorUpdatedRef.current = onBehaviorUpdated;
+  }, [onBehaviorUpdated]);
 
   const onMemoryCreatedRef = useRef(onMemoryCreated);
   useEffect(() => {
@@ -332,27 +339,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
   const [isLiveFallbackActive, setIsLiveFallbackActive] =
     useState<boolean>(false);
   const wakeLockRef = useRef<any>(null);
-  const [isLiveSearchEnabled, setIsLiveSearchEnabled] = useState(true);
-  const isLiveSearchEnabledRef = useRef(true);
-
-  const toggleLiveWebSearch = useCallback(() => {
-    const newState = !isLiveSearchEnabledRef.current;
-    setIsLiveSearchEnabled(newState);
-    isLiveSearchEnabledRef.current = newState;
-
-    // If live voice is active, restart the session to apply the new setting
-    if (
-      liveVoiceWsRef.current &&
-      liveVoiceWsRef.current.readyState === WebSocket.OPEN
-    ) {
-      // Pass isReconnect = true to prevent unmounting the UI
-      stopLiveVoiceSession(true);
-      // Wait a moment for teardown before reconnecting
-      setTimeout(() => {
-        startLiveVoiceSession();
-      }, 300);
-    }
-  }, []);
+  const [liveSearchSources, setLiveSearchSources] = useState<any[]>([]);
 
   const liveVoiceWsRef = useRef<WebSocket | null>(null);
   const liveVoiceAudioCtxRef = useRef<AudioContext | null>(null);
@@ -705,6 +692,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
         liveSessionTurnsRef.current = [];
         currentLiveUserTextRef.current = "";
         currentLiveModelTextRef.current = "";
+        setLiveSearchSources([]);
 
         const idToken = auth?.currentUser ? await auth.currentUser.getIdToken() : "";
 
@@ -717,7 +705,6 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
             systemPrompt: getJarvisSystemPrompt(undefined, true),
             location: userLocationRef.current || userLocation,
             scheduledTasks: scheduledTasksRef.current || [],
-            webSearchEnabled: isLiveSearchEnabledRef.current,
           }),
         );
         startLiveMicCapture(ws);
@@ -865,6 +852,9 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
               "[Live Voice] Real-time search sources received:",
               data.sources,
             );
+            if (Array.isArray(data.sources)) {
+              setLiveSearchSources(data.sources);
+            }
           } else if (data.type === "live_scheduled_task_created") {
             console.log(
               "[Live Voice] Live task scheduled via tool call:",
@@ -873,7 +863,19 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
             if (onScheduledTaskCreatedRef.current && data.task) {
               onScheduledTaskCreatedRef.current(data.task);
             }
-            showToast(`⏰ Scheduled: ${data.task.title || "Task saved"}`); } else if (data.type === "live_memory_created") { console.log("[Live Voice] Live memory saved via tool call:", data.memoryText); if (onMemoryCreatedRef.current && data.memoryText) { onMemoryCreatedRef.current(data.memoryText); } showToast(`🧠 Saved to Memory: ${data.memoryText}`);
+            showToast(`⏰ Scheduled: ${data.task.title || "Task saved"}`);
+          } else if (data.type === "live_memory_created") {
+            console.log("[Live Voice] Live memory saved via tool call:", data.memoryText);
+            if (onMemoryCreatedRef.current && data.memoryText) {
+              onMemoryCreatedRef.current(data.memoryText);
+            }
+            showToast(`🧠 Saved to Memory: ${data.memoryText}`);
+          } else if (data.type === "live_behavior_updated") {
+            console.log("[Live Voice] Live behavior updated via tool call:", data.behavior);
+            if (onBehaviorUpdatedRef.current && data.behavior && typeof data.behavior.rule === "string" && data.behavior.rule.trim()) {
+              onBehaviorUpdatedRef.current(data.behavior);
+            }
+            showToast(`⚙️ Behavior rule updated: ${data.behavior?.rule || "Rule saved"}`);
           } else if (data.type === "live_grounding_metadata") {
             // We can log or store grounding data if needed
             console.log("Live grounding data received:", data.metadata);
@@ -938,6 +940,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
     setIsLiveFallbackActive(false);
     setLiveActiveModel("gemini-3.8-live");
     setLiveCaption({ speaker: "idle", text: "" });
+    setLiveSearchSources([]);
     if (liveMicStreamRef.current) {
       liveMicStreamRef.current.getTracks().forEach((t) => t.stop());
       liveMicStreamRef.current = null;
@@ -2284,8 +2287,7 @@ export function useVoiceEngine(props: UseVoiceEngineProps) {
   };
 
   return {
-    isLiveSearchEnabled,
-    toggleLiveWebSearch,
+    liveSearchSources,
     persistentAudioContextRef,
     googleVoiceNameRef,
     voiceLanguageRef,

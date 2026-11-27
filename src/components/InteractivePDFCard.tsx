@@ -6,6 +6,7 @@ import "katex/dist/katex.min.css";
 
 import { CheckCircle, Download, FileText } from "lucide-react";
 import { MathRenderer } from "./MathRenderer";
+import { auth } from "../firebase";
 
 export interface PDFSection {
   heading?: string;
@@ -575,8 +576,8 @@ export function sanitizePdfHtml(rawHtml: string): string {
 
 export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [status, setStatus] = useState<"idle" | "rendering" | "success" | "error">("idle");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Process raw HTML to sanitize security threats and render KaTeX math symbols
   const processedHtmlContent = React.useMemo(() => {
@@ -654,7 +655,7 @@ export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
 <html>
 <head>
   <meta charset="utf-8">
-  <title>JARVIS Generated PDF</title>
+  <title>Document</title>
   ${defaultStyles}
 </head>
 <body>
@@ -671,66 +672,113 @@ export function HTMLPDFCard({ htmlContent }: { htmlContent: string }) {
   }
 
   const handleDownload = async () => {
-    setIsGenerating(true);
-    setSuccess(false);
+    if (status === "rendering") return;
+    setStatus("rendering");
+    setErrorMessage(null);
+
     try {
-      const iframe = iframeRef.current;
-      if (!iframe || !iframe.contentDocument || !iframe.contentDocument.body) {
-        throw new Error("Isolated print frame is not ready");
+      const token = auth.currentUser ? await auth.currentUser.getIdToken() : null;
+      if (!token) {
+        throw new Error("আগে লগইন করুন");
       }
 
-      const doc = iframe.contentDocument;
-      if (doc.fonts && doc.fonts.ready) {
-        await doc.fonts.ready;
+      const response = await fetch("/api/render-pdf", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          html: htmlContent,
+          title: docTitle
+        })
+      });
+
+      if (!response.ok) {
+        let msg = "PDF তৈরি করতে সমস্যা হয়েছে";
+        try {
+          const errData = await response.json();
+          if (errData && typeof errData.message === "string") {
+            msg = errData.message;
+          }
+        } catch {
+          // ignore json parse error
+        }
+        throw new Error(msg);
       }
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await new Promise((resolve) => setTimeout(resolve, 350));
 
-      const element = doc.body;
-      const finalFileName = `${docTitle.replace(/[^a-zA-Z0-9-_\u0980-\u09FF]/g, '_')}.pdf`;
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      const cleanTitle = (docTitle || "Document").replace(/[\/\\?%*:|"<>]/g, "_").trim() || "Document";
+      link.download = cleanTitle.toLowerCase().endsWith(".pdf") ? cleanTitle : `${cleanTitle}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
 
-      const opt = {
-        margin:       [15, 0, 15, 0] as [number, number, number, number],
-        filename:     finalFileName,
-        image:        { type: 'jpeg' as const, quality: 0.98 },
-        html2canvas:  { scale: 2, useCORS: true, logging: false },
-        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
-        pagebreak:    { mode: ['css', 'legacy'] }
-      };
+      setTimeout(() => {
+        URL.revokeObjectURL(blobUrl);
+      }, 10000);
 
-      await html2pdf().set(opt).from(element).save();
-      
-      setSuccess(true);
-      setTimeout(() => setSuccess(false), 2500);
-    } catch (e) {
-      console.error("Print/Download failed:", e);
+      setStatus("success");
+      setTimeout(() => {
+        setStatus("idle");
+      }, 2500);
+    } catch (err: any) {
+      console.error("PDF download failed:", err);
+      setErrorMessage(err?.message || "ডাউনলোড ব্যর্থ হয়েছে");
+      setStatus("error");
     }
-    setIsGenerating(false);
   };
 
   return (
-    <div className="w-full max-w-3xl bg-[#0b1021]/80 backdrop-blur-md rounded-2xl border border-white/10 overflow-hidden shadow-2xl flex flex-col mb-4">
-      <div className="bg-gradient-to-r from-blue-900/40 to-indigo-900/40 px-5 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+    <div className="w-full max-w-3xl bg-zinc-900/90 backdrop-blur-md rounded-2xl border border-zinc-700/80 overflow-hidden shadow-xl flex flex-col mb-4">
+      <div className="bg-zinc-800/80 px-5 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-zinc-700/50">
         <div className="flex items-center gap-3">
-          <div className="p-3 bg-blue-500/20 rounded-xl text-blue-400">
+          <div className="p-3 bg-zinc-700/50 rounded-xl text-zinc-300 border border-zinc-600/40">
             <FileText size={24} />
           </div>
           <div>
-            <h3 className="text-white font-bold tracking-wide text-lg line-clamp-1">{docTitle}</h3>
-            <p className="text-slate-400 text-sm">Ready for print or download</p>
+            <h3 className="text-zinc-100 font-semibold tracking-wide text-base sm:text-lg line-clamp-1">{docTitle}</h3>
+            <p className="text-zinc-400 text-xs sm:text-sm">প্রিন্ট বা অফলাইন ডাউনলোডের জন্য প্রস্তুত</p>
           </div>
         </div>
         
-        <button
-          onClick={handleDownload}
-          disabled={isGenerating}
-          className="flex items-center justify-center gap-2 px-5 py-2.5 bg-[#00f3ff] hover:bg-[#33f5ff] text-slate-900 font-bold text-sm rounded-xl transition-all disabled:opacity-50 cursor-pointer w-full sm:w-auto"
-        >
-          {success ? <CheckCircle size={18} /> : isGenerating ? (
-            <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent animate-spin rounded-full shrink-0" />
-          ) : <Download size={18} />}
-          <span>{success ? "Success" : isGenerating ? "Preparing..." : "Save PDF"}</span>
-        </button>
+        <div className="flex flex-col items-start sm:items-end gap-1.5 w-full sm:w-auto">
+          <button
+            onClick={handleDownload}
+            disabled={status === "rendering"}
+            className={`flex items-center justify-center gap-2 px-5 py-2.5 font-medium text-sm rounded-xl transition-all w-full sm:w-auto ${
+              status === "success"
+                ? "bg-emerald-950/70 border border-emerald-600/60 text-emerald-300"
+                : status === "rendering"
+                ? "bg-zinc-800 border border-zinc-700 text-zinc-400 cursor-not-allowed"
+                : "bg-zinc-800 hover:bg-zinc-700 active:scale-[0.98] border border-zinc-600 text-zinc-100 cursor-pointer shadow-sm"
+            }`}
+          >
+            {status === "success" ? (
+              <CheckCircle size={18} className="text-emerald-400 shrink-0" />
+            ) : status === "rendering" ? (
+              <div className="w-4 h-4 border-2 border-zinc-400 border-t-transparent animate-spin rounded-full shrink-0" />
+            ) : (
+              <Download size={18} className="text-zinc-300 shrink-0" />
+            )}
+            <span>
+              {status === "success"
+                ? "ডাউনলোড সম্পন্ন"
+                : status === "rendering"
+                ? "তৈরি হচ্ছে…"
+                : "PDF ডাউনলোড"}
+            </span>
+          </button>
+
+          {errorMessage && (
+            <span className="text-xs text-rose-400 font-medium">
+              {errorMessage}
+            </span>
+          )}
+        </div>
       </div>
       
       {/* Completely isolated sandbox iframe to guarantee ZERO global CSS bleed and prevent mobile viewport squeeze */}

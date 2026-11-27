@@ -42,85 +42,75 @@ function extractDomain(rawUrl: string): string {
   }
 }
 
-// 1. DuckDuckGo Lite / HTML Engine (100% Free, No API Key, No Rate Limit)
-export async function searchDuckDuckGo(query: string, maxResults: number = 4): Promise<SearchSource[]> {
+// 1. Tavily Real-Time Web Search Engine
+export async function searchTavily(query: string, maxResults: number = 4): Promise<SearchSource[]> {
+  const apiKey = process.env.TAVILY_API_KEY?.trim();
+  if (!apiKey) {
+    return [];
+  }
+
   const sources: SearchSource[] = [];
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
-
-    const postBody = new URLSearchParams();
-    postBody.append("q", query);
-    postBody.append("b", "");
-    postBody.append("kl", "wt-wt");
-
-    const response = await fetch("https://html.duckduckgo.com/html/", {
+    const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
-      body: postBody.toString(),
       headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9,bn;q=0.8"
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${apiKey}`
       },
+      body: JSON.stringify({
+        query,
+        max_results: maxResults,
+        search_depth: "basic",
+        include_answer: false,
+        include_raw_content: false
+      }),
       signal: controller.signal
     });
-    clearTimeout(timeoutId);
 
     if (!response.ok) {
+      console.warn(`[Tavily Search] API returned non-OK status: ${response.status}`);
       return sources;
     }
 
-    const html = await response.text();
-    
-    // Parse DuckDuckGo result blocks
-    // Links have class "result__snippet" or "result__url" and "result__a"
-    const resultBlockRegex = /<div[^>]*class="[^"]*result__body[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi;
-    let match;
+    const data: any = await response.json();
+    const results = Array.isArray(data?.results) ? data.results : [];
 
-    while ((match = resultBlockRegex.exec(html)) !== null && sources.length < maxResults) {
-      const blockHtml = match[1];
+    for (let index = 0; index < results.length && sources.length < maxResults; index++) {
+      const item = results[index];
+      const rawUrl = item?.url;
+      if (!rawUrl || typeof rawUrl !== "string" || !rawUrl.startsWith("http")) continue;
 
-      // Extract Title & Link
-      const linkMatch = blockHtml.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
-      if (!linkMatch) continue;
+      const domain = extractDomain(rawUrl);
+      if (!domain) continue;
 
-      let rawHref = linkMatch[1];
-      const rawTitle = cleanHtmlText(linkMatch[2]);
+      const rawTitle = typeof item?.title === "string" ? cleanHtmlText(item.title) : "";
+      const label = rawTitle || domain;
+      if (!label) continue;
 
-      // Decode DuckDuckGo redirect url: /l/?uddg=https%3A%2F%2F...
-      if (rawHref.includes("uddg=")) {
-        const matchUddg = rawHref.match(/uddg=([^&]+)/);
-        if (matchUddg) {
-          try {
-            rawHref = decodeURIComponent(matchUddg[1]);
-          } catch {
-            // fallback to rawHref
-          }
-        }
-      }
+      const rawContent = typeof item?.content === "string" ? cleanHtmlText(item.content) : "";
+      if (!rawContent) continue;
 
-      if (!rawHref.startsWith("http")) continue;
-
-      // Extract Snippet
-      const snippetMatch = blockHtml.match(/<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
-      const rawSnippet = snippetMatch ? cleanHtmlText(snippetMatch[1]) : "";
-
-      const domain = extractDomain(rawHref);
+      const snippet = rawContent.slice(0, 240);
 
       sources.push({
-        id: `ddg-${Date.now()}-${sources.length}`,
-        label: rawTitle || domain,
-        url: rawHref,
-        domain: domain,
+        id: `tavily-${Date.now()}-${index}`,
+        label,
+        url: rawUrl,
+        domain,
         faviconUrl: `https://www.google.com/s2/favicons?sz=64&domain=${domain}`,
-        snippet: rawSnippet,
-        engine: "DuckDuckGo"
+        snippet,
+        engine: "Tavily"
       });
     }
   } catch (err: any) {
-    console.warn(`[FreeSearch] DuckDuckGo search failed for "${query}":`, err.message || err);
+    console.warn(`[Tavily Search] Request failed: ${err?.name || "Error"}`);
+  } finally {
+    clearTimeout(timeoutId);
   }
+
   return sources;
 }
 
@@ -396,16 +386,27 @@ export async function executeUnifiedFreeSearch(
     );
   }
 
-  // DuckDuckGo Lite general search
-  promises.push(
-    searchDuckDuckGo(cleanQuery, 4).then(ddgSources => {
-      if (ddgSources.length > 0) {
-        const ddgText = ddgSources.map(s => `• ${s.label}\n  Details: ${s.snippet || ""}\n  URL: ${s.url}`).join("\n\n");
-        contextSections.push(`[WEB SEARCH LIVE RESULTS]:\n${ddgText}`);
-        allSources.push(...ddgSources);
-      }
-    })
-  );
+  // Tavily Real-Time Web Search
+  const hasTavilyKey = Boolean(process.env.TAVILY_API_KEY?.trim());
+  if (!hasTavilyKey) {
+    contextSections.push(
+      "[WEB SEARCH UNAVAILABLE]: Live web results could not be retrieved right now. Do not claim that a web search was performed or invent sources; tell the user honestly that live search is unavailable at the moment."
+    );
+  } else {
+    promises.push(
+      searchTavily(cleanQuery, 4).then(tavilySources => {
+        if (tavilySources.length > 0) {
+          const tavilyText = tavilySources.map(s => `• ${s.label}\n  Details: ${s.snippet || ""}\n  URL: ${s.url}`).join("\n\n");
+          contextSections.push(`[WEB SEARCH LIVE RESULTS]:\n${tavilyText}`);
+          allSources.push(...tavilySources);
+        } else {
+          contextSections.push(
+            "[WEB SEARCH UNAVAILABLE]: Live web results could not be retrieved right now. Do not claim that a web search was performed or invent sources; tell the user honestly that live search is unavailable at the moment."
+          );
+        }
+      })
+    );
+  }
 
   // Await all with total timeout guarantee
   await Promise.allSettled(promises);

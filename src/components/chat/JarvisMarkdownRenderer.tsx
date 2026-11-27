@@ -28,7 +28,7 @@ const CodeBlock: React.FC<{
   if (isInline) {
     return (
       <code
-        className="bg-zinc-800 text-zinc-200 px-1.5 py-0.5 rounded text-sm font-mono border border-zinc-700/60"
+        className="bg-zinc-800/95 text-sky-300 px-1.5 py-0.5 rounded text-sm font-mono border border-zinc-700/60 shadow-xs"
         {...rest}
       >
         {codeString}

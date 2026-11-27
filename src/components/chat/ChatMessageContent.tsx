@@ -13,6 +13,13 @@ export interface ChatMessageContentProps {
   latestPdfUrl?: string | null;
   isTypingActive?: boolean;
   onTypingComplete?: () => void;
+  generatedFile?: {
+    id: string;
+    format: "pdf";
+    title: string;
+    content: string;
+    createdAt: number;
+  };
 }
 
 export interface ExtractedSource {
@@ -371,6 +378,7 @@ export function extractGeneratePdfToken(text: string): { cleanedText: string; pd
   if (startIndex === -1) {
     return { cleanedText: text, pdfData: null, pdfHtml: null, rawJson: null };
   }
+  console.warn("[Legacy Marker Fallback Used] Parsing text marker [GENERATE_PDF:] instead of native tool call.");
 
   let bracketCount = 0;
   let endIndex = -1;
@@ -456,7 +464,8 @@ export const ChatMessageContent = memo(function ChatMessageContent({
   isTypingActive, 
   onTypingComplete, 
   sender: _sender,
-  latestPdfUrl 
+  latestPdfUrl,
+  generatedFile,
 }: ChatMessageContentProps) {
   const { mainText, sources } = useMemo(() => parseMessageAndSources(text), [text]);
   const [displayedText, setDisplayedText] = useState(() => isTypingActive ? "" : mainText);
@@ -661,7 +670,11 @@ export const ChatMessageContent = memo(function ChatMessageContent({
         <InteractivePDFCard data={pdfData} />
       )}
 
-      {pdfHtml && (
+      {generatedFile && generatedFile.format === "pdf" && !isTypingActive && (
+        <HTMLPDFCard htmlContent={generatedFile.content} />
+      )}
+
+      {!generatedFile && pdfHtml && (
         <HTMLPDFCard htmlContent={pdfHtml} />
       )}
 

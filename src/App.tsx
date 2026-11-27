@@ -50,6 +50,7 @@ import {
   ChevronRight,
   ChevronDown,
   Layers,
+  Upload,
   Loader2, Square,
   Copy,
   Check,
@@ -86,6 +87,7 @@ import {
 } from "lucide-react";
 
 import { Message } from "./types";
+import { ThinkingModeKey, ThinkingLevelChoice, DEFAULT_THINKING_LEVELS, getModeThinkingKey } from "./config/models";
 import { onSnapshot, doc } from "firebase/firestore";
 import {
   auth,
@@ -130,6 +132,7 @@ import {
   syncJarvisBehaviorRuleToCloud,
   deleteJarvisBehaviorRuleFromCloud,
   recoverAllJarvisBehaviorRulesFromCloud,
+  sortBehaviorRulesNewestFirst,
   syncVoiceMessageToCloud,
   deleteVoiceMessageFromCloud,
   recoverAllVoiceMessagesFromCloud,
@@ -307,13 +310,11 @@ export const GEMINI_MODEL_CONFIG = {
     default: "gemini-3.5-flash-lite",
     chain: [
       "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite",
-      "gemini-2.5-flash-lite"
+      "gemini-3.1-flash-lite"
     ],
     options: [
-      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (Ultra Fast ~350 t/s)" },
-      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite (High Speed)" },
-      { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Budget Scalable)" }
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (Ultra Fast)" },
+      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite (High Speed)" }
     ]
   },
   "Jarvis Core": {
@@ -322,36 +323,24 @@ export const GEMINI_MODEL_CONFIG = {
     default: "gemini-3.8-flash",
     chain: [
       "gemini-3.8-flash",
-      "gemini-3.7-flash",
-      "gemini-3.6-flash",
-      "gemini-3.5-flash",
-      "gemini-3-flash-preview",
-      "gemini-2.5-flash"
+      "gemini-3.6-flash"
     ],
     options: [
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Primary Flagship Workhorse)" },
-      { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash (Complex Coding)" },
-      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (Token Efficient)" },
-      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Baseline Flash)" },
-      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview" },
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Stable Fallback)" }
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Primary Flagship)" },
+      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (Token Efficient)" }
     ]
   },
   "Jarvis Expert": {
     label: "Expert / Deep Research",
     description: "Deep reasoning, high-level math, research & complex logic",
-    default: "gemini-3.1-pro-preview",
+    default: "gemini-3.8-flash",
     chain: [
-      "gemini-3.1-pro-preview",
-      "gemini-2.5-pro",
       "gemini-3.8-flash",
-      "gemini-3.5-flash"
+      "gemini-3.6-flash"
     ],
     options: [
-      { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (Primary Flagship Pro Reasoning)" },
-      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Deep Multimodal Reasoning)" },
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Flagship Thinking)" },
-      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Balanced Reasoning)" }
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (High Thinking)" },
+      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (Token Efficient)" }
     ]
   },
 };
@@ -369,8 +358,13 @@ export function resolveModelForRequest({
   if (activeMode === "Jarvis Deep Research") normalizedMode = "Jarvis Expert";
 
   const config = GEMINI_MODEL_CONFIG[normalizedMode as keyof typeof GEMINI_MODEL_CONFIG] || GEMINI_MODEL_CONFIG["Jarvis Core"];
-  // Always prioritize the 2026 latest flagship model first
-  const modelId = config.default;
+
+  // Check saved preferences for this mode, falling back to default if not in valid options
+  const savedModel = savedPreferences?.[normalizedMode] || savedPreferences?.[activeMode];
+  const isValidSaved = savedModel && config.options.some((opt: { id: string }) => opt.id === savedModel);
+
+  const modelId = isValidSaved ? savedModel : config.default;
+
   // Dynamic fallback cascade sequence (all active backup models in priority order)
   const fallbackModelIds = config.chain.filter((id: string) => id !== modelId);
 
@@ -554,8 +548,8 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [printingText]);
   
-  // New three-screen state matching user request
-  const [currentScreen, setCurrentScreen] = useState<"homepage" | "menu" | "live">("homepage");
+  // New three-screen state matching user request (opens to menu/secrets panel as requested)
+  const [currentScreen, setCurrentScreen] = useState<"homepage" | "menu" | "live">("menu");
   const [appTheme, setAppTheme] = useState<"cosmic" | "slate">(() => {
     try {
       const saved = null;
@@ -834,6 +828,7 @@ export default function App() {
   const [menuSubpage, setMenuSubpage] = useState<
     | "index"
     | "memories"
+    | "behavior-rules"
     | "personalization"
     | "history"
     | "api"
@@ -847,7 +842,7 @@ export default function App() {
     | "storage"
     | "scheduled-tasks"
     | "admin-console"
-  >("index");
+  >("api");
 
   const [buttonAccentColor, setButtonAccentColor] = useState<string>(() => {
     return "cyan";
@@ -1122,7 +1117,22 @@ export default function App() {
   const [deleteDialogId, setDeleteDialogId] = useState<string | null>(null);
   const [undoSnackbarItem, setUndoSnackbarItem] = useState<any>(null);
   const [isAttachmentSheetOpen, setIsAttachmentSheetOpen] = useState(false);
-  const [expertThinkingLevel, setExpertThinkingLevel] = useState<"low" | "medium" | "high">("high");
+  const [thinkingByMode, setThinkingByMode] = useState<Record<ThinkingModeKey, ThinkingLevelChoice>>(() => {
+    const defaults: Record<ThinkingModeKey, ThinkingLevelChoice> = { ...DEFAULT_THINKING_LEVELS };
+    try {
+      const raw = localStorage.getItem("jarvis_thinking_by_mode");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const validLevels: ThinkingLevelChoice[] = ["low", "medium", "high"];
+          if (validLevels.includes(parsed.Lightning)) defaults.Lightning = parsed.Lightning;
+          if (validLevels.includes(parsed.Core)) defaults.Core = parsed.Core;
+          if (validLevels.includes(parsed.Expert)) defaults.Expert = parsed.Expert;
+        }
+      }
+    } catch (_) {}
+    return defaults;
+  });
   const [isThinkingMenuOpen, setIsThinkingMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -1291,6 +1301,37 @@ export default function App() {
     });
   }, []);
 
+  const handleUpdateScheduledTaskFromAI = useCallback((taskId: string, changes: Partial<ScheduledTask>) => {
+    setScheduledTasks((prev) => {
+      let updatedTask: ScheduledTask | null = null;
+      const next = prev.map((t) => {
+        if (t.id === taskId) {
+          updatedTask = { ...t, ...changes };
+          return updatedTask;
+        }
+        return t;
+      });
+      if (updatedTask) {
+        const activeEmail = (auth?.currentUser?.email || auth?.currentUser?.displayName || "user").trim();
+        syncScheduledTaskToCloud(activeEmail, updatedTask).catch(() => {});
+      }
+      return next;
+    });
+    showToast("Task updated");
+  }, []);
+
+  const handleClearAllScheduledTasksFromAI = useCallback(() => {
+    setScheduledTasks((prev) => {
+      const activeEmail = (auth?.currentUser?.email || auth?.currentUser?.displayName || "user").trim();
+      const count = prev.length;
+      prev.forEach((t) => {
+        deleteScheduledTaskFromCloud(activeEmail, t.id).catch(() => {});
+      });
+      showToast(`Cleared ${count} tasks`);
+      return [];
+    });
+  }, []);
+
   const handleMemoryCreatedFromAI = useCallback((memText: string) => {
     if (!memText) return;
     const now = new Date();
@@ -1358,6 +1399,21 @@ export default function App() {
     } catch (_) {}
     return "Jarvis Core";
   });
+
+  const currentModeKey = getModeThinkingKey(activeChatMode);
+  const currentThinkingLevel = thinkingByMode[currentModeKey] || DEFAULT_THINKING_LEVELS[currentModeKey];
+  const expertThinkingLevel = currentThinkingLevel;
+
+  const updateThinkingForMode = (modeKey: ThinkingModeKey, level: ThinkingLevelChoice) => {
+    setThinkingByMode((prev) => {
+      const next = { ...prev, [modeKey]: level };
+      try {
+        localStorage.setItem("jarvis_thinking_by_mode", JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+  };
+
   const [editRequestId] = useState<string | null>(null);
   const [activeChatTag, setActiveChatTag] = useState<"image" | "video" | "canvas" | null>(null);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
@@ -1385,10 +1441,10 @@ export default function App() {
       Paid: {
         "Jarvis Lightning": "gemini-3.5-flash-lite",
         "Jarvis Core": "gemini-3.8-flash",
-        "Jarvis Expert": "gemini-3.1-pro-preview",
+        "Jarvis Expert": "gemini-3.8-flash",
         "Jarvis Ultra Flash": "gemini-3.5-flash-lite",
         "Jarvis Flash": "gemini-3.8-flash",
-        "Jarvis Deep Research": "gemini-3.1-pro-preview"
+        "Jarvis Deep Research": "gemini-3.8-flash"
       }
     };
   });
@@ -1494,17 +1550,7 @@ export default function App() {
   }, [isLoggedIn, isAuthReady, googleUser?.email, gmail]);
 
   // Single API Key (Firestore persistent with instant local hydration, user-scoped)
-  const [geminiKey, setGeminiKey] = useState<string>(() => {
-    try {
-      const uid = auth?.currentUser?.uid;
-      if (uid) {
-        return localStorage.getItem(`jarvis_gemini_key_${uid}`) || "";
-      }
-      return "";
-    } catch (_) {
-      return "";
-    }
-  });
+  const [geminiKey, setGeminiKey] = useState<string>("");
   const [showApiKeyText, setShowApiKeyText] = useState(false);
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<{ success: boolean; message: string; latencyMs?: number } | null>(null);
@@ -1713,17 +1759,45 @@ export default function App() {
   const [jarvisBehaviorRules, setJarvisBehaviorRules] = useState<{ id: string; rule: string; timestamp: string }[]>(() => {
     try {
       const saved = null;
-      return saved ? JSON.parse(saved) : [
-        { id: "rule-1", rule: "Communicate back in a warm Bengali/Banglish script.", timestamp: new Date().toLocaleDateString() }
-      ];
+      return saved ? JSON.parse(saved) : [];
     } catch (_) {
       return [];
     }
   });
 
-  useEffect(() => {
+  const [newBehaviorRuleInputText, setNewBehaviorRuleInputText] = useState("");
 
-  }, [jarvisBehaviorRules]);
+  const handleManualAddBehaviorRule = useCallback(() => {
+    const text = newBehaviorRuleInputText.trim();
+    if (text.length < 3 || text.length > 500) return;
+    const exists = jarvisBehaviorRules.some(r => r.rule.toLowerCase() === text.toLowerCase());
+    if (exists) {
+      showToast("This rule already exists");
+      return;
+    }
+    const newRule = {
+      id: `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      rule: text,
+      timestamp: new Date().toLocaleDateString(),
+    };
+    setJarvisBehaviorRules(prev => [newRule, ...prev]);
+    setNewBehaviorRuleInputText("");
+  }, [newBehaviorRuleInputText, jarvisBehaviorRules, showToast]);
+
+  const handleBehaviorUpdatedFromAI = useCallback((behavior: { id?: string; rule: string; timestamp?: string } | string) => {
+    const ruleText = typeof behavior === "string" ? behavior.trim() : (behavior?.rule ? String(behavior.rule).trim() : "");
+    if (!ruleText) return;
+    setJarvisBehaviorRules((prev) => {
+      const existed = prev.some((r) => r.rule.toLowerCase() === ruleText.toLowerCase());
+      if (existed) return prev;
+      const newRule = {
+        id: (typeof behavior === "object" && behavior?.id) ? behavior.id : `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        rule: ruleText,
+        timestamp: (typeof behavior === "object" && behavior?.timestamp) ? behavior.timestamp : new Date().toLocaleDateString(),
+      };
+      return [newRule, ...prev];
+    });
+  }, []);
 
   const jarvisBehaviorRulesRef = useRef(jarvisBehaviorRules);
   const isReferenceMemoriesRef = useRef(isReferenceMemories);
@@ -1763,9 +1837,11 @@ export default function App() {
     // Reset last extracted memory ref so each reply gets clean single turn identification
     lastExtractedMemoryRef.current = null;
 
+    // Fallback parser only: kept in case older cached responses or a future regression re-introduce the marker
     // 1. Process SAVE_MEMORY marker: [SAVE_MEMORY: content]
     const memoryMarker = "[SAVE_MEMORY:";
     if (currentString.includes(memoryMarker)) {
+      console.warn("[Legacy Marker Fallback Used] Parsing text marker [SAVE_MEMORY:] instead of native tool call.");
       try {
         const parts = currentString.split(memoryMarker);
         const cleanStringParts: string[] = [parts[0]];
@@ -1808,49 +1884,6 @@ export default function App() {
         currentString = cleanStringParts.join("");
       } catch (err) {
         console.warn("Error parsing [SAVE_MEMORY] marker:", err);
-      }
-    }
-
-    // 2. Process UPDATE_BEHAVIOR marker: [UPDATE_BEHAVIOR: content]
-    const behaviorMarker = "[UPDATE_BEHAVIOR:";
-    if (currentString.includes(behaviorMarker)) {
-      try {
-        const parts = currentString.split(behaviorMarker);
-        const rulesToAdd: string[] = [];
-        const cleanReplyParts: string[] = [parts[0]];
-
-        for (let i = 1; i < parts.length; i++) {
-          const subparts = parts[i].split("]");
-          const ruleText = subparts[0].trim();
-          if (ruleText) {
-            rulesToAdd.push(ruleText);
-          }
-          if (subparts.length > 1) {
-            cleanReplyParts.push(subparts.slice(1).join("]"));
-          }
-        }
-
-        if (rulesToAdd.length > 0) {
-          setJarvisBehaviorRules(prev => {
-            let updated = [...prev];
-            rulesToAdd.forEach(r => {
-              if (!updated.some(u => u.rule.toLowerCase() === r.toLowerCase())) {
-                updated = [
-                  {
-                    id: `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-                    rule: r,
-                    timestamp: new Date().toLocaleDateString()
-                  },
-                  ...updated
-                ];
-              }
-            });
-            return updated;
-          });
-        }
-        currentString = cleanReplyParts.join("");
-      } catch (err) {
-        console.warn("Error parsing [UPDATE_BEHAVIOR] marker:", err);
       }
     }
 
@@ -2088,11 +2121,11 @@ export default function App() {
 
 ;
 
-  const fetchWithApiKeyPool = async (url: string, bodyData: any): Promise<Response> => {
+  const fetchWithApiKeyPool = async (url: string, bodyData: any, signal?: AbortSignal): Promise<Response> => {
     setActiveRequests((prev) => prev + 1);
     const startTime = Date.now();
     try {
-      const res = await fetchWithApiKeyPoolActual(url, bodyData);
+      const res = await fetchWithApiKeyPoolActual(url, bodyData, signal);
       const elapsed = Date.now() - startTime;
       const isSuccess = res.status === 200 || res.status === 201;
       setApiTelemetry((prev: any) => ({
@@ -2103,7 +2136,10 @@ export default function App() {
       }));
       registerApiRequest();
       return res;
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === "AbortError") {
+        throw err;
+      }
       const elapsed = Date.now() - startTime;
       setApiTelemetry((prev: any) => ({
         total: prev.total + 1,
@@ -2117,19 +2153,22 @@ export default function App() {
     }
   };
 
-  const fetchWithApiKeyPoolActual = async (url: string, bodyData: any): Promise<Response> => {
+  const fetchWithApiKeyPoolActual = async (url: string, bodyData: any, signal?: AbortSignal): Promise<Response> => {
     const singleKey = geminiKeyRef.current?.trim() || "";
 
     const fetchWithRetry = async (targetUrl: string, config: any, maxRetries = 2): Promise<Response> => {
       let lastErr: any = null;
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-          const res = await fetch(targetUrl, config);
+          const res = await fetch(targetUrl, { ...config, signal });
           if (res.status === 502 || res.status === 503 || res.status === 504) {
             throw new Error(`Server gateway error: HTTP status ${res.status}`);
           }
           return res;
         } catch (err: any) {
+          if (err?.name === "AbortError") {
+            throw err;
+          }
           lastErr = err;
           console.warn(`[Network Retry] Attempt ${attempt + 1}/${maxRetries + 1} failed for ${targetUrl}:`, err);
           if (attempt < maxRetries) {
@@ -2234,6 +2273,9 @@ export default function App() {
         return response;
       }
     } catch (err: any) {
+      if (err?.name === "AbortError") {
+        throw err;
+      }
       const elapsed = Date.now() - startTime;
       recordKeyUsage(singleKey, false, elapsed);
       throw err;
@@ -2582,12 +2624,18 @@ export default function App() {
        next.forEach(item => {
           const p = prev.find((x: any) => x.id === item.id);
           if (!p || JSON.stringify(p) !== JSON.stringify(item)) {
-             syncJarvisMemoryToCloud(activeEmail, item).catch(() => {});
+             syncJarvisMemoryToCloud(activeEmail, item).catch((err) => {
+                console.error("[Memory Sync] Failed to save memory to cloud:", item.id, err);
+                showToast("Couldn't save memory to cloud. It's saved on this device only.");
+             });
           }
        });
        prev.forEach(item => {
           if (!next.find((x: any) => x.id === item.id)) {
-             deleteJarvisMemoryFromCloud(activeEmail, item.id).catch(() => {});
+             deleteJarvisMemoryFromCloud(activeEmail, item.id).catch((err) => {
+                console.error("[Memory Sync] Failed to delete memory from cloud:", item.id, err);
+                showToast("Couldn't remove memory from cloud. It's removed on this device only.");
+             });
           }
        });
        prevJarvisMemoriesRef2.current = jarvisMemories;
@@ -2604,12 +2652,18 @@ export default function App() {
        next.forEach(item => {
           const p = prev.find((x: any) => x.id === item.id);
           if (!p || JSON.stringify(p) !== JSON.stringify(item)) {
-             syncJarvisBehaviorRuleToCloud(activeEmail, item).catch(() => {});
+             syncJarvisBehaviorRuleToCloud(activeEmail, item).catch((err) => {
+               console.error("[Behavior Sync] Failed to save behavior rule to cloud:", item.id, err);
+               showToast("Couldn't save behavior rule to cloud.");
+             });
           }
        });
        prev.forEach(item => {
           if (!next.find((x: any) => x.id === item.id)) {
-             deleteJarvisBehaviorRuleFromCloud(activeEmail, item.id).catch(() => {});
+             deleteJarvisBehaviorRuleFromCloud(activeEmail, item.id).catch((err) => {
+               console.error("[Behavior Sync] Failed to delete behavior rule from cloud:", item.id, err);
+               showToast("Couldn't remove behavior rule from cloud.");
+             });
           }
        });
        prevJarvisBehaviorRulesRef2.current = jarvisBehaviorRules;
@@ -2674,7 +2728,7 @@ export default function App() {
 
 
   // Real-time Cloud Backup core triggers using entered Google Identity Gmail (Debounced)
-  useFirebaseAutoSync({
+  const { seedChatSyncSnapshot } = useFirebaseAutoSync({
     gmail, username, googleUser, backupEnabled, hasFetchedFromCloud,
     dateOfBirth, avatarInitials, avatarImage, jarvisTone, selectedVoiceName, setSelectedVoiceName,
     googleVoiceName, voiceRate, voicePitch, textLanguage, voiceLanguage,
@@ -2766,7 +2820,7 @@ export default function App() {
           id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9),
           sender: "jarvis",
           text: processedReply,
-          modelUsed: "gemini-2.5-flash [Vision]",
+          modelUsed: "gemini-3.8-flash [Vision]",
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           savedMemoryText: lastExtractedMemoryRef.current || undefined,
         };
@@ -2812,12 +2866,73 @@ export default function App() {
 ;
 
 
-  // File uploading processor
+  // Comprehensive MIME type detector for robust file handling
+  const inferMimeType = (fileName: string, mimeType?: string): string => {
+    if (mimeType && mimeType.trim() !== "" && mimeType !== "application/octet-stream") {
+      return mimeType;
+    }
+    const ext = (fileName || "").split(".").pop()?.toLowerCase() || "";
+    switch (ext) {
+      case "png": return "image/png";
+      case "jpg":
+      case "jpeg": return "image/jpeg";
+      case "webp": return "image/webp";
+      case "gif": return "image/gif";
+      case "svg": return "image/svg+xml";
+      case "bmp": return "image/bmp";
+      case "ico": return "image/x-icon";
+      case "pdf": return "application/pdf";
+      case "txt":
+      case "log": return "text/plain";
+      case "csv": return "text/csv";
+      case "json": return "application/json";
+      case "md": return "text/markdown";
+      case "html":
+      case "htm": return "text/html";
+      case "js":
+      case "jsx":
+      case "ts":
+      case "tsx":
+      case "py":
+      case "java":
+      case "cpp":
+      case "c":
+      case "cs":
+      case "php":
+      case "rb":
+      case "go":
+      case "rs":
+      case "sh":
+      case "yaml":
+      case "yml":
+      case "xml":
+      case "css":
+      case "scss":
+      case "sql": return "text/plain";
+      case "doc": return "application/msword";
+      case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      case "xls": return "application/vnd.ms-excel";
+      case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      case "ppt": return "application/vnd.ms-powerpoint";
+      case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+      case "mp3": return "audio/mp3";
+      case "wav": return "audio/wav";
+      case "m4a": return "audio/m4a";
+      case "ogg": return "audio/ogg";
+      case "mp4": return "video/mp4";
+      case "webm": return "video/webm";
+      default: return mimeType || "application/octet-stream";
+    }
+  };
+
+  // File uploading processor supporting any dragged/uploaded file (images, PDFs, documents, text)
   const processFile = async (file: File) => {
-    const fileType = file.type || "";
-    const isImage = typeof fileType === "string" && fileType.startsWith("image/");
+    if (!file) return;
+    const rawType = file.type || "";
     const fileName = file.name || "attachment";
-    const finalType = isImage ? "image/jpeg" : fileType;
+    const detectedType = inferMimeType(fileName, rawType);
+    const isImage = detectedType.startsWith("image/");
+    const finalType = isImage ? "image/jpeg" : detectedType;
     const id = Date.now().toString() + "-" + Math.random().toString(36).substring(2, 7);
 
     const currentUid = auth?.currentUser?.uid;
@@ -2844,6 +2959,7 @@ export default function App() {
         setAttachedFile(localPreviewUrl);
         setAttachedFileName(fileName);
         setAttachedFileType(finalType);
+        showToast(`📎 Attached: ${fileName}`);
 
         // 2. If token is active, stream to Google Drive in real-time
         if (activeToken) {
@@ -2927,25 +3043,103 @@ export default function App() {
     setIsThinkingMenuOpen(false);
   };
 
+  // Global window drag counter to eliminate drag-leave flickering
+  const dragCounterRef = useRef(0);
+
+  // Window-level drag-and-drop listener to accept any file dropped anywhere on screen
+  useEffect(() => {
+    const handleWindowDragEnter = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (currentScreen !== "homepage") return;
+      if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes("Files")) {
+        dragCounterRef.current += 1;
+        setIsDraggingFile(true);
+      }
+    };
+
+    const handleWindowDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = "copy";
+      }
+    };
+
+    const handleWindowDragLeave = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (currentScreen !== "homepage") {
+        dragCounterRef.current = 0;
+        setIsDraggingFile(false);
+        return;
+      }
+      dragCounterRef.current -= 1;
+      if (dragCounterRef.current <= 0) {
+        dragCounterRef.current = 0;
+        setIsDraggingFile(false);
+      }
+    };
+
+    const handleWindowDrop = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragCounterRef.current = 0;
+      setIsDraggingFile(false);
+
+      if (currentScreen !== "homepage") return;
+
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        const files = Array.from(e.dataTransfer.files);
+        files.forEach((file, index) => {
+          setTimeout(() => {
+            processFile(file);
+          }, index * 80);
+        });
+      }
+    };
+
+    window.addEventListener("dragenter", handleWindowDragEnter);
+    window.addEventListener("dragover", handleWindowDragOver);
+    window.addEventListener("dragleave", handleWindowDragLeave);
+    window.addEventListener("drop", handleWindowDrop);
+
+    return () => {
+      window.removeEventListener("dragenter", handleWindowDragEnter);
+      window.removeEventListener("dragover", handleWindowDragOver);
+      window.removeEventListener("dragleave", handleWindowDragLeave);
+      window.removeEventListener("drop", handleWindowDrop);
+    };
+  }, [currentScreen]);
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    processFile(file);
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    Array.from(files).forEach((file, index) => {
+      setTimeout(() => {
+        processFile(file);
+      }, index * 80);
+    });
     e.target.value = "";
   };
 
   const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (!isDraggingFile) setIsDraggingFile(true);
+    e.stopPropagation();
+    setIsDraggingFile(true);
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (!isDraggingFile) setIsDraggingFile(true);
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = "copy";
+    }
   };
 
   const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     const relatedTarget = e.relatedTarget as Node | null;
     if (!e.currentTarget.contains(relatedTarget)) {
       setIsDraggingFile(false);
@@ -2954,9 +3148,16 @@ export default function App() {
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     setIsDraggingFile(false);
+    dragCounterRef.current = 0;
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      processFile(e.dataTransfer.files[0]);
+      const files = Array.from(e.dataTransfer.files);
+      files.forEach((file, index) => {
+        setTimeout(() => {
+          processFile(file);
+        }, index * 80);
+      });
     }
   };
 
@@ -3182,6 +3383,7 @@ export default function App() {
     generateAiTitleForSession,
     handleRetryMessage,
     handleSendMessage,
+    stopActiveRequest,
     handleShareMessage,
     handleBranchNewChat,
     handleUseThinking,
@@ -3209,13 +3411,21 @@ export default function App() {
     activeSessionIdRef,
 
     nicknameMemory, occupationMemory, moreAboutUser, jarvisToneRef, editRequestId, executeLocalCommand, clearAttachment, activeChatTag, setActiveChatTag, setJarvisMemories,
-    expertThinkingLevel,
+    thinkingByMode,
+    expertThinkingLevel: currentThinkingLevel,
     scheduledTasks,
     setScheduledTasks,
     onScheduledTaskCreated: handleScheduledTaskCreatedFromAI,
+    onScheduledTaskUpdated: handleUpdateScheduledTaskFromAI,
+    onScheduledTaskDeleted: handleDeleteScheduledTask,
+    onScheduledTasksCleared: handleClearAllScheduledTasksFromAI,
     onMemoryCreated: handleMemoryCreatedFromAI,
     workspaceToken,
+    jarvisBehaviorRules,
+    setJarvisBehaviorRules,
   });
+
+  const isPending = messages.some((m: any) => m.generationStatus === "generating");
 
   const handleLiveTranscriptsCompleted = useCallback((transcripts: Message[]) => {
     if (!transcripts || transcripts.length === 0) return;
@@ -3275,8 +3485,7 @@ export default function App() {
   }, [activeSessionId, chatHistoryItems, isPlaceholderTitle, generateAiTitleForSession, updateAndSyncChatHistory, setActiveSessionId, setMessages]);
 
   const {
-    isLiveSearchEnabled,
-    toggleLiveWebSearch,
+    liveSearchSources,
     _stopAllSpeechRecognition,
     playAudioData,
     stopLiveVoiceAudioPlayback,
@@ -3333,6 +3542,7 @@ export default function App() {
     scheduledTasks,
     onScheduledTaskCreated: handleScheduledTaskCreatedFromAI,
     onMemoryCreated: handleMemoryCreatedFromAI,
+    onBehaviorUpdated: handleBehaviorUpdatedFromAI,
   });
 
 ;
@@ -3568,25 +3778,22 @@ export default function App() {
         if (cloudProfile.avatarImage) setAvatarImage(cloudProfile.avatarImage);
         setBackupEnabled(true);
 
-        // Security: API keys are encrypted at rest on server in user_secrets/{uid}.
-        // Never restore plaintext keys from legacy users/{uid} document.
-        if (cloudProfile.geminiKey && typeof cloudProfile.geminiKey === "string" && cloudProfile.geminiKey.trim()) {
-          const legacyKey = cloudProfile.geminiKey.trim();
-          auth.currentUser?.getIdToken().then((idToken) => {
-            if (idToken) {
-              fetch("/api/user-secret/gemini-key", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "Authorization": `Bearer ${idToken}` },
-                body: JSON.stringify({ geminiKey: legacyKey })
-              }).then(() => setHasServerSavedKey(true)).catch(() => {});
-            }
-          }).catch(() => {});
-        }
-
-        // Hydrate from user-scoped local storage if present
-        const userKey = safeGet(`jarvis_gemini_key_${uid}`) || "";
-        setGeminiKey(userKey);
-        geminiKeyRef.current = userKey;
+        auth.currentUser?.getIdToken().then((idToken) => {
+          if (idToken) {
+            fetch("/api/user-secret/gemini-key-status", {
+              headers: { "Authorization": `Bearer ${idToken}` }
+            })
+            .then(res => res.json())
+            .then(data => {
+              if (data && data.success && data.hasSavedKey) {
+                setHasServerSavedKey(true);
+              } else {
+                setHasServerSavedKey(false);
+              }
+            })
+            .catch(() => {});
+          }
+        }).catch(() => {});
 
         // Recover Scheduled Tasks (User-Scoped from Cloud or Local)
         try {
@@ -3714,19 +3921,32 @@ export default function App() {
 
         const cloudMemories = await recoverAllJarvisMemoriesFromCloud();
         if (cloudMemories.length > 0) {
+           prevJarvisMemoriesRef2.current = cloudMemories;
            setJarvisMemories(cloudMemories);
         } else if (cloudProfile.jarvisMemoriesStr && !cloudProfile.legacyDataMigrated) {
-           try { setJarvisMemories(JSON.parse(cloudProfile.jarvisMemoriesStr)); } catch (_) {}
+           try {
+             const parsedMemories = JSON.parse(cloudProfile.jarvisMemoriesStr);
+             if (Array.isArray(parsedMemories)) {
+               prevJarvisMemoriesRef2.current = parsedMemories;
+               setJarvisMemories(parsedMemories);
+             }
+           } catch (_) {}
         }
 
         const cloudBehaviorRules = await recoverAllJarvisBehaviorRulesFromCloud();
         if (cloudBehaviorRules.length > 0) {
-           setJarvisBehaviorRules(cloudBehaviorRules);
+           const sortedRules = sortBehaviorRulesNewestFirst(cloudBehaviorRules);
+           prevJarvisBehaviorRulesRef2.current = sortedRules;
+           setJarvisBehaviorRules(sortedRules);
         } else if (cloudProfile.jarvisBehaviorRulesStr && !cloudProfile.legacyDataMigrated) {
-           try { setJarvisBehaviorRules(JSON.parse(cloudProfile.jarvisBehaviorRulesStr)); } catch (_) {}
+           try {
+             const parsedRules: { id: string; rule: string; timestamp: string }[] = sortBehaviorRulesNewestFirst(JSON.parse(cloudProfile.jarvisBehaviorRulesStr));
+             prevJarvisBehaviorRulesRef2.current = parsedRules;
+             setJarvisBehaviorRules(parsedRules);
+           } catch (_) {}
         }
 
-                // 1. Recover Cloud Sessions (Proper Subcollection Sync)
+        // 1. Recover Cloud Sessions (Proper Subcollection Sync)
         const cloudSessions = await recoverAllChatSessionsFromCloud();
         
         let allItems: any[] = [];
@@ -3748,6 +3968,7 @@ export default function App() {
         
         if (allItems.length > 0) {
            const deduplicated = deduplicateChatSessions(allItems);
+           seedChatSyncSnapshot(deduplicated);
            setChatHistoryItems(deduplicated);
            
            // If we have sessions, check if we need to auto-load one
@@ -3782,6 +4003,7 @@ export default function App() {
              }, 3000);
            }
         } else {
+           seedChatSyncSnapshot([]);
            setChatHistoryItems([]);
            if (isInitialLaunchLoad) {
              setActiveSessionId(null);
@@ -3794,6 +4016,7 @@ export default function App() {
                const defaultSessId = `s-${Date.now()}`;
                setActiveSessionId(defaultSessId);
                const newSess = { id: defaultSessId, text: cloudMsgs[0]?.text?.slice(0, 30) || "Synced Chat", messages: cloudMsgs };
+               seedChatSyncSnapshot([newSess]);
                setChatHistoryItems([newSess]);
                syncChatSessionToCloud((gmail || "").trim() || username, newSess).catch(() => {});
              } else {
@@ -4362,33 +4585,25 @@ export default function App() {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e0f12] select-none p-6 text-center"
           >
-            {/* Clean Transparent Official Vector Mark */}
-            <div className="relative flex items-center justify-center mb-4">
+            {/* Clean Transparent Official Vector Mark with subtle pulsing animation */}
+            <div className="relative flex items-center justify-center">
               <motion.img
                 src="/app-icon.png"
                 alt="Official Logo"
-                initial={{ scale: 0.9, opacity: 0.8 }}
-                animate={{ scale: [0.95, 1.05, 0.95], opacity: [0.85, 1, 0.85] }}
-                transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
+                initial={{ scale: 0.95, opacity: 0.7 }}
+                animate={{
+                  scale: [0.95, 1.05, 0.95],
+                  opacity: [0.65, 1, 0.65],
+                  filter: [
+                    "drop-shadow(0 0 0px rgba(255,255,255,0))",
+                    "drop-shadow(0 0 12px rgba(255,255,255,0.22))",
+                    "drop-shadow(0 0 0px rgba(255,255,255,0))",
+                  ],
+                }}
+                transition={{ repeat: Infinity, duration: 1.8, ease: "easeInOut" }}
                 className="w-16 h-16 sm:w-20 sm:h-20 object-contain will-change-transform"
               />
             </div>
-
-            {/* Title & Status */}
-            <h1 className="text-xl sm:text-2xl font-bold tracking-[0.2em] uppercase font-sans mb-1 bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
-              JARVIS AI
-            </h1>
-            <p className="text-[10px] font-mono tracking-[0.25em] text-zinc-400 uppercase mb-4">
-              SYSTEM INITIALIZING
-            </p>
-
-            {/* Progress line indicator */}
-            <div className="w-44 h-1 bg-zinc-800 rounded-full overflow-hidden relative">
-              <div className="h-full bg-gradient-to-r from-zinc-500 via-zinc-200 to-zinc-400 rounded-full w-full animate-pulse" />
-            </div>
-            <p className="mt-3 text-[9px] font-mono tracking-widest text-zinc-500 uppercase">
-              Securing Connection...
-            </p>
           </motion.div>
         ) : !isLoggedIn ? (
           <motion.div
@@ -4679,6 +4894,30 @@ export default function App() {
                       className="absolute inset-0 flex flex-col justify-between px-2 sm:px-4 md:px-6 pb-1 pt-2 sm:pt-4 md:p-4 max-w-4xl mx-auto w-full transform-gpu"
                       style={{ willChange: "transform, opacity, filter" }}
                     >
+                      {/* Full-screen Dropzone Overlay when dragging any file */}
+                      <AnimatePresence>
+                        {isDraggingFile && (
+                          <motion.div
+                            initial={{ opacity: 0, scale: 0.98 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.98 }}
+                            transition={{ duration: 0.15 }}
+                            className="fixed inset-0 z-[140] flex flex-col items-center justify-center bg-zinc-950/85 backdrop-blur-md p-4 pointer-events-none select-none"
+                          >
+                            <div className="w-full max-w-md p-8 sm:p-10 rounded-3xl border-2 border-dashed border-zinc-400 bg-zinc-900/90 flex flex-col items-center justify-center text-center shadow-2xl">
+                              <div className="w-16 h-16 rounded-2xl bg-zinc-800 border border-zinc-700/80 flex items-center justify-center text-zinc-200 mb-4 animate-bounce">
+                                <Upload size={32} strokeWidth={2.2} />
+                              </div>
+                              <h3 className="text-base sm:text-lg font-bold text-white mb-1.5 font-sans">
+                                Drop files or images here
+                              </h3>
+                              <p className="text-xs text-zinc-400 font-sans max-w-xs">
+                                Photos, PDFs, documents, text files, code, or any attachment
+                              </p>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                       {/* Interactive Header */}
                       <div className="flex justify-between items-center pb-2 gap-3 relative">
                         {/* Left Action Container: Animated Hamburger/Close Menu Button */}
@@ -5051,7 +5290,7 @@ export default function App() {
                             (!activeSessionId && renderedMessages.length === 0)
                               ? "max-h-[160px] cursor-default shrink-0"
                               : "flex-1 min-h-0"
-                          } overflow-y-auto space-y-3 pr-1 scrollbar-none pb-4 overscroll-contain will-change-scroll`}
+                          } overflow-y-auto space-y-3 pr-1 scrollbar-none pb-28 overscroll-contain will-change-scroll`}
                         >
                           <AnimatePresence initial={false}>
                             {renderedMessages.map((m) => {
@@ -5103,7 +5342,7 @@ export default function App() {
                                   });
                                 }
                               }}
-                              className="absolute bottom-5 right-5 z-40 p-2.5 rounded-full bg-[#00f3ff] text-black border border-[#00f3ff]/50 hover:bg-white hover:flex items-center justify-center cursor-pointer transition-all duration-200"
+                              className="absolute bottom-20 right-5 z-40 p-2.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 hover:text-white border border-zinc-700/80 shadow-xl flex items-center justify-center cursor-pointer transition-all duration-200 active:scale-95"
                               title="Go to end of conversation"
                             >
                               <ArrowDown size={14} className="stroke-[3]" />
@@ -5113,7 +5352,7 @@ export default function App() {
                       </div>
 
                        {/* Homepage Interactive Input Drawer footer */}
-                       <div className="mt-1">
+                       <div className="absolute bottom-1.5 md:bottom-3 left-2 sm:left-4 md:left-6 right-2 sm:right-4 md:right-6 z-30">
 
 
                          {/* Interactive input bar containing prefix + and mic/stack/Live icons inside the chat box */}
@@ -5266,10 +5505,16 @@ export default function App() {
                                       {activeChatTag === "video" && "Try a template or describe your video loop below"}
                                     </p>
                                   </div>
-                                  <span className="text-[8.5px] font-bold font-mono px-2 py-0.5 bg-[#00f3ff]/15 border border-[#00f3ff]/30 text-[#00f3ff] rounded-full uppercase tracking-wider scale-[95%] sm:scale-100">
-                                    {activeChatTag === "image" && "IMAGEN 3.0 FAST"}
-                                    {activeChatTag === "video" && "VEO 1.0 FAST PREVIEW"}
-                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[8.5px] font-bold font-mono px-2 py-0.5 bg-[#00f3ff]/15 border border-[#00f3ff]/30 text-[#00f3ff] rounded-full uppercase tracking-wider scale-[95%] sm:scale-100">
+                                      {activeChatTag === "image" && "IMAGEN 3.0 FAST"}
+                                      {activeChatTag === "video" && "VEO 1.0 FAST PREVIEW"}
+                                    </span>
+                                    <button type="button" onClick={() => setActiveChatTag(null)}
+                                      className="p-1 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-all cursor-pointer active:scale-90" title="Deselect Mode">
+                                      <X size={12} />
+                                    </button>
+                                  </div>
                                 </div>
 
                                 {/* Horizontal scroll layout container */}
@@ -5374,294 +5619,64 @@ export default function App() {
                               </motion.div>
                             )}
 
+                            {/* === THINKING MODE MENU === */}
+                            <AnimatePresence>
+                              {isThinkingMenuOpen && (
+                                <>
+                                  <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
+                                    className="fixed inset-0 z-[90] bg-black/40 backdrop-blur-[2px] cursor-pointer"
+                                    onClick={() => setIsThinkingMenuOpen(false)} onTouchStart={() => setIsThinkingMenuOpen(false)} />
+                                  <motion.div initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.95 }}
+                                    transition={{ type: "spring", damping: 25, stiffness: 350 }}
+                                    className="fixed bottom-[90px] sm:bottom-[95px] left-3 sm:left-14 z-[100] w-[250px] sm:w-[270px] bg-zinc-900 border border-zinc-700/80 rounded-2xl p-2.5 backdrop-blur-md select-none font-sans shadow-xl text-zinc-100">
+                                    <div className="flex items-center justify-between px-2 py-1 mb-1.5 border-b border-zinc-800">
+                                      <div className="flex items-center gap-1.5"><Brain size={14} className="text-zinc-300" />
+                                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200">Thinking Mode</span></div>
+                                      <span className="text-[9px] font-mono text-zinc-400 bg-zinc-800 px-1.5 py-0.5 rounded capitalize">{currentModeKey} Mode</span>
+                                    </div>
+                                    <div className="flex flex-col gap-1">
+                                      {[
+                                        { id: "low", name: "Low Thinking", desc: "Quick, concise reasoning for lighter logic", badge: "Speed", badgeColor: "text-zinc-300 bg-zinc-800 border-zinc-700" },
+                                        { id: "medium", name: "Medium Thinking", desc: "Balanced depth & reasoning steps", badge: "Balanced", badgeColor: "text-zinc-200 bg-zinc-800 border-zinc-700" },
+                                        { id: "high", name: "High Thinking", desc: "Deepest cognitive reasoning & architecture", badge: "Deep", badgeColor: "text-zinc-100 bg-zinc-800 border-zinc-700" },
+                                      ].map((item) => {
+                                        const isSelected = currentThinkingLevel === item.id;
+                                        return (
+                                          <button key={item.id} type="button"
+                                            onClick={() => { updateThinkingForMode(currentModeKey, item.id as ThinkingLevelChoice); setIsThinkingMenuOpen(false); }}
+                                            className={`flex items-start gap-2.5 w-full p-2 rounded-xl transition-all text-left cursor-pointer group active:scale-[0.98] ${isSelected ? "bg-zinc-800 border border-zinc-600 shadow-sm" : "hover:bg-zinc-800/60 border border-transparent"}`}>
+                                            <div className={`w-4 h-4 mt-0.5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${isSelected ? "border-zinc-300 bg-zinc-300" : "border-zinc-600 group-hover:border-zinc-400"}`}>
+                                              {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-zinc-950" />}
+                                            </div>
+                                            <div className="flex-1 min-w-0">
+                                              <div className="flex items-center justify-between gap-1">
+                                                <span className={`text-xs font-semibold font-sans ${isSelected ? "text-white" : "text-zinc-300 group-hover:text-white"}`}>{item.name}</span>
+                                                <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-mono border ${item.badgeColor}`}>{item.badge}</span>
+                                              </div>
+                                              <p className="text-[10px] text-zinc-400 leading-tight mt-0.5">{item.desc}</p>
+                                            </div>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </motion.div>
+                                </>
+                              )}
+                            </AnimatePresence>
+
                             {/* === SELECTED CHAT OPTION TAG === */}
-                            {(activeChatTag === "image" || activeChatTag === "video") && (
-                              <div className="flex items-center justify-between mx-2 mb-2 p-2 bg-zinc-900 border border-zinc-800 rounded-2xl transition-all duration-300 animate-in fade-in slide-in-from-left-3">
-                                <div className="flex items-center gap-2">
-                                  {activeChatTag === "image" && (
-                                    <>
-                                      <div className="w-5 h-5 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200">
-                                        <Sparkles size={11} />
-                                      </div>
-                                      <div>
-                                        <span className="text-[10px] font-bold text-zinc-200 uppercase tracking-wider font-sans">Fast Image Generation</span>
-                                        <span className="hidden sm:inline-block text-[8px] text-zinc-500 ml-2 font-mono">Will resolve prompt as visual asset</span>
-                                      </div>
-                                    </>
-                                  )}
-                                  {activeChatTag === "video" && (
-                                    <>
-                                      <div className="w-5 h-5 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200">
-                                        <Video size={11} />
-                                      </div>
-                                      <div>
-                                        <span className="text-[10px] font-bold text-zinc-200 uppercase tracking-wider font-sans">Video Generation</span>
-                                        <span className="hidden sm:inline-block text-[8px] text-zinc-500 ml-2 font-mono">Will compile prompt to cinematic video loop</span>
-                                      </div>
-                                    </>
-                                  )}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveChatTag(null)}
-                                  className="p-1 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-all cursor-pointer active:scale-90"
-                                  title="Deselect Mode"
-                                >
-                                  <X size={12} />
-                                </button>
-                              </div>
-                            )}
-
-                             {/* Hidden File Input Elements for Attachments */}
-                             <input
-                               type="file"
-                               ref={fileInputRef}
-                               className="hidden"
-                               onChange={handleFileUpload}
-                               accept="*/*"
-                             />
-                             <input
-                               type="file"
-                               ref={imageInputRef}
-                               className="hidden"
-                               onChange={handleFileUpload}
-                               accept="image/*"
-                             />
-                             <input
-                               type="file"
-                               ref={docInputRef}
-                               className="hidden"
-                               onChange={handleFileUpload}
-                               accept="application/pdf,.doc,.docx,.txt,.csv,.json"
-                             />
-                             <input
-                               type="file"
-                               ref={cameraInputRef}
-                               className="hidden"
-                               onChange={handleFileUpload}
-                               accept="image/*"
-                               capture="environment"
-                             />
-
-                             {/* ChatGPT-style Floating Attachment Options Menu */}
-                             <AttachmentSheet
-                               isAttachmentSheetOpen={isAttachmentSheetOpen}
-                               setIsAttachmentSheetOpen={setIsAttachmentSheetOpen}
-                               cameraInputRef={cameraInputRef as React.RefObject<HTMLInputElement>}
-                               imageInputRef={imageInputRef as React.RefObject<HTMLInputElement>}
-                               docInputRef={docInputRef as React.RefObject<HTMLInputElement>}
-                             />
-
-                             {/* Jarvis Expert Thinking Mode Dropdown Menu */}
-                             <AnimatePresence>
-                               {isThinkingMenuOpen && activeChatMode === "Jarvis Expert" && (
-                                 <>
-                                   <motion.div
-                                     initial={{ opacity: 0 }}
-                                     animate={{ opacity: 1 }}
-                                     exit={{ opacity: 0 }}
-                                     transition={{ duration: 0.15 }}
-                                     className="fixed inset-0 z-[90] bg-black/40 backdrop-blur-[2px] cursor-pointer"
-                                     onClick={() => setIsThinkingMenuOpen(false)}
-                                     onTouchStart={() => setIsThinkingMenuOpen(false)}
-                                   />
-                                   <motion.div
-                                     initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                                     exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                                     transition={{ type: "spring", damping: 25, stiffness: 350 }}
-                                     className="fixed bottom-[85px] left-3 sm:left-14 z-[100] w-[250px] sm:w-[270px] bg-zinc-900 border border-zinc-700/80 rounded-2xl p-2.5 backdrop-blur-md select-none font-sans shadow-xl text-zinc-100"
-                                   >
-                                     <div className="flex items-center justify-between px-2 py-1 mb-1.5 border-b border-zinc-800">
-                                       <div className="flex items-center gap-1.5">
-                                         <Brain size={14} className="text-zinc-300" />
-                                         <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200">
-                                           Thinking Mode
-                                         </span>
-                                       </div>
-                                       <span className="text-[9px] font-mono text-zinc-400 bg-zinc-800 px-1.5 py-0.5 rounded">
-                                         Expert Only
-                                       </span>
-                                     </div>
-
-                                     <div className="flex flex-col gap-1">
-                                       {[
-                                         {
-                                           id: "low",
-                                           name: "Low Thinking",
-                                           desc: "Quick, concise reasoning for lighter logic",
-                                           badge: "Speed",
-                                           badgeColor: "text-zinc-300 bg-zinc-800 border-zinc-700",
-                                         },
-                                         {
-                                           id: "medium",
-                                           name: "Medium Thinking",
-                                           desc: "Balanced depth & reasoning steps",
-                                           badge: "Balanced",
-                                           badgeColor: "text-zinc-200 bg-zinc-800 border-zinc-700",
-                                         },
-                                         {
-                                           id: "high",
-                                           name: "High Thinking",
-                                           desc: "Deepest cognitive reasoning & architecture",
-                                           badge: "Deep",
-                                           badgeColor: "text-zinc-100 bg-zinc-800 border-zinc-700",
-                                         },
-                                       ].map((item) => {
-                                         const isSelected = expertThinkingLevel === item.id;
-                                         return (
-                                           <button
-                                             key={item.id}
-                                             type="button"
-                                             onClick={() => {
-                                               setExpertThinkingLevel(item.id as "low" | "medium" | "high");
-                                               setIsThinkingMenuOpen(false);
-                                             }}
-                                             className={`flex items-start gap-2.5 w-full p-2 rounded-xl transition-all text-left cursor-pointer group active:scale-[0.98] ${
-                                               isSelected
-                                                 ? "bg-zinc-800 border border-zinc-600 shadow-sm"
-                                                 : "hover:bg-zinc-800/60 border border-transparent"
-                                             }`}
-                                           >
-                                             <div
-                                               className={`w-4 h-4 mt-0.5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                                                 isSelected
-                                                   ? "border-zinc-300 bg-zinc-300"
-                                                   : "border-zinc-600 group-hover:border-zinc-400"
-                                               }`}
-                                             >
-                                               {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-zinc-950" />}
-                                             </div>
-                                             <div className="flex-1 min-w-0">
-                                               <div className="flex items-center justify-between gap-1">
-                                                 <span
-                                                   className={`text-xs font-semibold font-sans ${
-                                                     isSelected
-                                                       ? "text-white"
-                                                       : "text-zinc-300 group-hover:text-white"
-                                                   }`}
-                                                 >
-                                                   {item.name}
-                                                 </span>
-                                                 <span
-                                                   className={`text-[9px] px-1.5 py-0.5 rounded-full font-mono border ${item.badgeColor}`}
-                                                 >
-                                                   {item.badge}
-                                                 </span>
-                                               </div>
-                                               <p className="text-[10px] text-zinc-400 leading-tight mt-0.5">
-                                                 {item.desc}
-                                               </p>
-                                             </div>
-                                           </button>
-                                         );
-                                       })}
-                                     </div>
-                                   </motion.div>
-                                 </>
-                               )}
-                             </AnimatePresence>
-
-                             {/* ChatGPT-style Floating Glass Input Container */}
-                             <motion.div 
-                               layoutId="live-mode-morph-container"
-                               key="standard-composer"
-                               onDragEnter={handleDragEnter}
-                               onDragOver={handleDragOver}
-                               onDragLeave={handleDragLeave}
-                               onDrop={handleDrop}
-                               className={`relative w-full rounded-[26px] p-2 sm:p-2.5 transition-all duration-300 mb-0.5 bg-zinc-900 border border-zinc-800 shadow-lg ${isDraggingFile ? 'border-zinc-500 bg-zinc-800 scale-[1.02]' : ''}`}
-                               style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom))" }}
-                             >
-                               {/* Edit Mode Ribbon */}
-                               {isEditingMessageId && (
-                                 <div className="flex items-center justify-between px-3 py-1.5 mb-2 bg-zinc-800 border border-zinc-700 rounded-xl">
-                                   <div className="flex items-center gap-2 text-zinc-200">
-                                     <Edit3 size={14} />
-                                     <span className="text-xs font-medium">Editing Message</span>
-                                   </div>
-                                   <button 
-                                     onClick={() => {
-                                       setIsEditingMessageId(null);
-                                       setInputText("");
-                                     }}
-                                     className="p-1 hover:bg-zinc-700 rounded-full transition-colors"
-                                   >
-                                     <X size={14} className="text-zinc-300" />
-                                   </button>
-                                 </div>
-                               )}
-                               {isDraggingFile && (
-                                 <div className="absolute inset-0 z-50 rounded-[26px] flex items-center justify-center bg-zinc-950/80 backdrop-blur-sm border-2 border-dashed border-zinc-500 pointer-events-none">
-                                   <div className="flex flex-col items-center justify-center text-zinc-300 pointer-events-none">
-                                     <Paperclip size={24} className="mb-2 animate-bounce" />
-                                     <span className="font-bold text-sm">Drop file to attach</span>
-                                   </div>
-                                 </div>
-                               )}
-                               {/* Attachment Preview Chips */}
-                               {attachmentItems.length > 0 && (
-                                 <div className="flex flex-wrap gap-3 px-2 pt-1 pb-2 border-b border-zinc-800 mb-2 max-h-[110px] overflow-y-auto scrollbar-thin scrollbar-thumb-zinc-700">
-                                   {attachmentItems.map((item) => {
-                                     const isImg = item.type.startsWith("image/") || item.url.startsWith("data:image/");
-                                     const isPdf = item.type.includes("pdf") || item.name.toLowerCase().endsWith(".pdf");
-                                     const progress = driveUploadProgress[item.id];
-                                     return (
-                                       <div
-                                         key={item.id}
-                                         className="relative group animate-in fade-in zoom-in-95"
-                                       >
-                                         <div className="w-14 h-14 rounded-2xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center relative">
-                                           {isImg ? (
-                                             <img
-                                               src={item.url}
-                                               alt={item.name}
-                                               className="w-full h-full object-cover"
-                                             />
-                                           ) : isPdf ? (
-                                             <div className="text-red-400 font-bold text-xs">
-                                               PDF
-                                             </div>
-                                           ) : (
-                                             <div className="text-zinc-300">
-                                               <Paperclip size={18} />
-                                             </div>
-                                           )}
-                                           
-                                           {progress !== undefined && (
-                                              <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center">
-                                                <span className="text-[9px] font-bold text-zinc-200 mb-1">{progress}%</span>
-                                                <div className="w-8 h-1 bg-zinc-700 rounded-full overflow-hidden">
-                                                  <div className="h-full bg-zinc-200 transition-all duration-300" style={{ width: `${progress}%` }}></div>
-                                                </div>
-                                              </div>
-                                           )}
-                                           {item.isDriveSync && progress === undefined && (
-                                              <div className="absolute bottom-0.5 right-0.5 bg-black/60 rounded-full p-0.5 backdrop-blur-sm">
-                                                <svg viewBox="0 0 48 48" className="w-3 h-3">
-                                                  <path fill="#FFC107" d="M17 7l6.5 11.5L17 30l-6.5-11.5z"></path>
-                                                  <path fill="#1976D2" d="M30 30l6.5-11.5L43 30z"></path>
-                                                  <path fill="#4CAF50" d="M17 30h13l-6.5 11.5z"></path>
-                                                </svg>
-                                              </div>
-                                           )}
-                                         </div>
-                                         <button
-                                           type="button"
-                                           onClick={() => removeAttachmentItem(item.id)}
-                                           className="absolute -top-2 -right-2 w-[22px] h-[22px] bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 rounded-full flex items-center justify-center text-zinc-300 hover:text-white transition-colors cursor-pointer"
-                                         >
-                                           <X size={12} />
-                                         </button>
-                                       </div>
-                                     );
-                                   })}
-                                 </div>
-                               )}
-
-                               <div className="flex items-center gap-2">
-                                 {transcribeStatus !== 'idle' ? (
-                                   /* Left Cancel (✕) Button replacing upload / plus button */
+                            <motion.div
+                              layoutId="live-mode-morph-container"
+                              key="standard-composer"
+                              onDragEnter={handleDragEnter}
+                              onDragOver={handleDragOver}
+                              onDragLeave={handleDragLeave}
+                              onDrop={handleDrop}
+                              className="flex items-center justify-between mx-0.5 mb-2 px-2.5 py-1 bg-gradient-to-b from-zinc-900/70 via-zinc-900/80 to-zinc-900/90 backdrop-blur-xl border border-zinc-800/80 rounded-2xl transition-all duration-300 animate-in fade-in slide-in-from-left-3 relative"
+                            >
+                              {transcribeStatus !== "idle" ? (
+                                 <div className="flex items-center gap-2 w-full">
+                                   {/* Left Cancel (✕) Button replacing upload / plus button */}
                                    <button
                                      type="button"
                                      onClick={() => cancelTranscribeRecord()}
@@ -5670,134 +5685,227 @@ export default function App() {
                                    >
                                      <X size={20} strokeWidth={2.5} />
                                    </button>
-                                 ) : (
-                                   <React.Fragment>
-                                     {/* Left Circular Plus Button */}
+
+                                   {/* Center Wavebars or Status */}
+                                   <div
+                                     className="flex-1 flex items-center justify-end overflow-hidden h-10 px-2 select-none"
+                                     style={{
+                                       WebkitMaskImage: "linear-gradient(to right, transparent 0%, black 28px, black 100%)",
+                                       maskImage: "linear-gradient(to right, transparent 0%, black 28px, black 100%)"
+                                     }}
+                                   >
+                                     {transcribeStatus === "recording" ? (
+                                       <div className="flex items-center gap-[3px] justify-end w-full overflow-hidden">
+                                         {transcribeAudioLevels.map((level, i) => {
+                                           const isSpeaking = level > 5;
+                                           return (
+                                             <div
+                                               key={i}
+                                               className={`rounded-full shrink-0 transition-all duration-75 ${
+                                                 isSpeaking ? "bg-white w-[3.5px]" : "bg-zinc-500 w-[3px]"
+                                               }`}
+                                               style={{
+                                                 height: `${level}px`,
+                                                 minHeight: "3px"
+                                               }}
+                                             />
+                                           );
+                                         })}
+                                       </div>
+                                     ) : (
+                                       <div className="flex items-center gap-2.5 text-zinc-300 font-sans text-sm tracking-wide animate-pulse">
+                                         <Loader2 size={16} className="animate-spin text-zinc-400" />
+                                         <span>Transcribing...</span>
+                                       </div>
+                                     )}
+                                   </div>
+
+                                   {/* Right Controls: Stop Button & Send Button */}
+                                   <div className="flex items-center gap-2 shrink-0">
+                                     {/* Stop Button */}
                                      <button
                                        type="button"
-                                       onClick={() => {
-                                         setIsAttachmentSheetOpen(!isAttachmentSheetOpen);
-                                         setIsThinkingMenuOpen(false);
-                                         setIsChatModeSheetOpen(false);
-                                       }}
-                                       className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/80 transition-all shrink-0 cursor-pointer active:scale-95"
-                                       title="Add attachment"
+                                       onClick={() => stopTranscribeRecord(false)}
+                                       disabled={transcribeStatus === "transcribing"}
+                                       className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+                                         transcribeStatus === "transcribing" ? "opacity-30 pointer-events-none" : ""
+                                       }`}
+                                       title="Stop recording"
                                      >
-                                       <Plus size={20} strokeWidth={2.5} />
+                                       <div className="w-3.5 h-3.5 bg-zinc-200 rounded-[2.5px]" />
                                      </button>
 
-                                     {/* Jarvis Expert Thinking Mode Selector (Conditional) */}
-                                     {activeChatMode === "Jarvis Expert" && (
-                                       <button
-                                         type="button"
-                                         onClick={() => {
-                                           setIsThinkingMenuOpen(!isThinkingMenuOpen);
-                                           setIsAttachmentSheetOpen(false);
-                                           setIsChatModeSheetOpen(false);
-                                         }}
-                                         className={`h-9 sm:h-10 px-2.5 rounded-full flex items-center gap-1.5 text-xs font-medium font-sans border transition-all shrink-0 cursor-pointer active:scale-95 animate-in fade-in zoom-in-95 duration-200 ${
-                                           isThinkingMenuOpen
-                                             ? "text-white bg-zinc-700 border-zinc-500 shadow-sm"
-                                             : "text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border-zinc-700"
-                                         }`}
-                                         title="Select Thinking Mode (Low, Medium, High)"
-                                       >
-                                         <Brain size={16} className="text-zinc-300 shrink-0" />
-                                         <span className="capitalize font-semibold text-[11px] sm:text-xs">
-                                           {expertThinkingLevel}
-                                         </span>
-                                       </button>
-                                     )}
-                                   </React.Fragment>
-                                 )}
-
-                                 {/* Transcribe Mode UI */}
-                                 {transcribeStatus !== 'idle' ? (
-                                   <React.Fragment>
-                                     {/* Center Wavebars or Status */}
-                                     <div
-                                       className="flex-1 flex items-center justify-end overflow-hidden h-10 px-2 select-none"
-                                       style={{
-                                         WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 28px, black 100%)',
-                                         maskImage: 'linear-gradient(to right, transparent 0%, black 28px, black 100%)'
-                                       }}
+                                     {/* Send Button */}
+                                     <button
+                                       type="button"
+                                       onClick={() => stopTranscribeRecord(true)}
+                                       disabled={transcribeStatus === "transcribing"}
+                                       className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 hover:bg-white text-zinc-900 flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95 ${
+                                         transcribeStatus === "transcribing" ? "opacity-40 pointer-events-none" : ""
+                                       }`}
+                                       title="Stop & Send"
                                      >
-                                       {transcribeStatus === 'recording' ? (
-                                         <div className="flex items-center gap-[3px] justify-end w-full overflow-hidden">
-                                           {transcribeAudioLevels.map((level, i) => {
-                                             const isSpeaking = level > 5;
-                                             return (
-                                               <div
-                                                 key={i}
-                                                 className={`rounded-full shrink-0 transition-all duration-75 ${
-                                                   isSpeaking ? 'bg-white w-[3.5px]' : 'bg-zinc-500 w-[3px]'
-                                                 }`}
-                                                 style={{
-                                                   height: `${level}px`,
-                                                   minHeight: '3px'
-                                                 }}
-                                               />
-                                             );
-                                           })}
-                                         </div>
-                                       ) : (
-                                         <div className="flex items-center gap-2.5 text-zinc-300 font-sans text-sm tracking-wide animate-pulse">
-                                           <Loader2 size={16} className="animate-spin text-zinc-400" />
-                                           <span>Transcribing...</span>
-                                         </div>
-                                       )}
+                                       <ArrowUp size={20} strokeWidth={2.5} />
+                                     </button>
+                                   </div>
+                                 </div>
+                               ) : (
+                                 /* REAL TWO-LAYER STRUCTURE FOR IDLE STATE */
+                                 <div className="flex flex-col w-full">
+                                   {/* Attachment preview chips */}
+                                   {attachmentItems.length > 0 && (
+                                     <div className="flex flex-wrap gap-3 px-2 pt-1 pb-2 border-b border-zinc-800 mb-2 max-h-[110px] overflow-y-auto scrollbar-thin scrollbar-thumb-zinc-700">
+                                       {attachmentItems.map((item) => {
+                                         const isImg = item.type.startsWith("image/") || item.url.startsWith("data:image/");
+                                         const isPdf = item.type.includes("pdf") || item.name.toLowerCase().endsWith(".pdf");
+                                         const progress = driveUploadProgress[item.id];
+                                         return (
+                                           <div key={item.id} className="relative group animate-in fade-in zoom-in-95">
+                                             <div className="w-14 h-14 rounded-2xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center relative">
+                                               {isImg ? (
+                                                 <img src={item.url} alt={item.name} className="w-full h-full object-cover" />
+                                               ) : isPdf ? (
+                                                 <div className="text-red-400 font-bold text-xs">PDF</div>
+                                               ) : (
+                                                 <div className="text-zinc-300"><Paperclip size={18} /></div>
+                                               )}
+                                               {progress !== undefined && (
+                                                 <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center">
+                                                   <span className="text-[9px] font-bold text-zinc-200 mb-1">{progress}%</span>
+                                                   <div className="w-8 h-1 bg-zinc-700 rounded-full overflow-hidden">
+                                                     <div className="h-full bg-zinc-200 transition-all duration-300" style={{ width: `${progress}%` }}></div>
+                                                   </div>
+                                                 </div>
+                                               )}
+                                               {item.isDriveSync && progress === undefined && (
+                                                 <div className="absolute bottom-0.5 right-0.5 bg-black/60 rounded-full p-0.5 backdrop-blur-sm">
+                                                   <svg viewBox="0 0 48 48" className="w-3 h-3">
+                                                     <path fill="#FFC107" d="M17 7l6.5 11.5L17 30l-6.5-11.5z"></path>
+                                                     <path fill="#1976D2" d="M30 30l6.5-11.5L43 30z"></path>
+                                                     <path fill="#4CAF50" d="M17 30h13l-6.5 11.5z"></path>
+                                                   </svg>
+                                                 </div>
+                                               )}
+                                             </div>
+                                             <button
+                                               type="button"
+                                               onClick={() => removeAttachmentItem(item.id)}
+                                               className="absolute -top-2 -right-2 w-[22px] h-[22px] bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 rounded-full flex items-center justify-center text-zinc-300 hover:text-white transition-all cursor-pointer"
+                                             >
+                                               <X size={12} />
+                                             </button>
+                                           </div>
+                                         );
+                                       })}
                                      </div>
+                                   )}
 
-                                     {/* Right Controls: Stop Button & Send Button */}
-                                     <div className="flex items-center gap-2 shrink-0">
-                                       {/* Stop Button */}
+                                   {attachedFile && attachmentItems.length === 0 && (
+                                     <div className="flex items-center gap-2 px-3 py-1.5 border-b border-zinc-800 mb-2">
+                                       <div className="w-12 h-12 rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center relative">
+                                         {attachedFileType.startsWith("image/") || attachedFile.startsWith("data:image/") ? (
+                                           <img src={attachedFile} alt="Attached" className="w-full h-full object-cover" />
+                                         ) : (
+                                           <div className="text-zinc-300"><Paperclip size={18} /></div>
+                                         )}
+                                       </div>
                                        <button
                                          type="button"
-                                         onClick={() => stopTranscribeRecord(false)}
-                                         disabled={transcribeStatus === 'transcribing'}
-                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
-                                           transcribeStatus === 'transcribing' ? 'opacity-30 pointer-events-none' : ''
-                                         }`}
-                                         title="Stop recording"
+                                         onClick={clearAttachment}
+                                         className="w-[22px] h-[22px] bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 rounded-full flex items-center justify-center text-zinc-300 hover:text-white transition-all cursor-pointer"
                                        >
-                                         <div className="w-3.5 h-3.5 bg-zinc-200 rounded-[2.5px]" />
-                                       </button>
-
-                                       {/* Send Button */}
-                                       <button
-                                         type="button"
-                                         onClick={() => stopTranscribeRecord(true)}
-                                         disabled={transcribeStatus === 'transcribing'}
-                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 hover:bg-white text-zinc-900 flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95 ${
-                                           transcribeStatus === 'transcribing' ? 'opacity-40 pointer-events-none' : ''
-                                         }`}
-                                         title="Stop & Send"
-                                       >
-                                         <ArrowUp size={20} strokeWidth={2.5} />
+                                         <X size={12} />
                                        </button>
                                      </div>
-                                   </React.Fragment>
-                                 ) : (
-                                   <React.Fragment>
-                                     {/* Center Auto-growing Textarea */}
+                                   )}
+
+                                   {/* Layer 1 (top): Text area ONLY */}
+                                   <div className="w-full px-3 pt-1.5 pb-0.5">
                                      <TextareaAutosize
                                        ref={textareaRef as any}
                                        placeholder={t("askJarvis")}
                                        value={inputText}
                                        onChange={(e) => setInputText(e.target.value)}
-                                       onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) {
+                                       onKeyDown={(e) => {
+                                         if (e.key === "Enter" && !e.shiftKey) {
                                            e.preventDefault();
+                                           if (isPending) return;
                                            handleSendMessage();
                                          }
                                        }}
                                        minRows={1}
-                                       maxRows={6}
-                                       className="flex-1 bg-transparent border-none outline-none resize-none text-zinc-100 placeholder-zinc-500 text-sm font-sans px-2.5 py-2 min-h-[36px] max-h-[160px] overflow-y-auto leading-5 scrollbar-thin scrollbar-thumb-zinc-700"
+                                       maxRows={8}
+                                       className="w-full bg-transparent border-none outline-none resize-none text-zinc-100 placeholder-zinc-500 text-sm font-sans min-h-[28px] max-h-[40vh] overflow-y-auto leading-5 scrollbar-thin scrollbar-thumb-zinc-700 transition-[height] duration-200 ease-out pt-1.5"
                                      />
+                                   </div>
 
-                                     {/* Right Controls */}
-                                     <div className="flex items-center gap-1.5 shrink-0 mb-0.5">
-                                       {/* Mic Button: Click to Transcribe */}
+                                   {/* Layer 2 (bottom): Button pin row */}
+                                   <div className="flex items-center justify-between w-full mt-0.5 px-1 pb-1">
+                                     {/* Left group */}
+                                     <div className="flex items-center gap-2 shrink-0">
+                                       {/* Circular Plus Button */}
+                                       <button
+                                         type="button"
+                                         onClick={() => {
+                                           setIsAttachmentSheetOpen(!isAttachmentSheetOpen);
+                                           setIsThinkingMenuOpen(false);
+                                           setIsChatModeSheetOpen(false);
+                                         }}
+                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center border transition-all shrink-0 cursor-pointer active:scale-95 ${
+                                           isAttachmentSheetOpen
+                                             ? "text-white bg-zinc-700 border-zinc-600 shadow-sm"
+                                             : "text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/80"
+                                         }`}
+                                         title={isAttachmentSheetOpen ? "Close attachment menu" : "Add attachment"}
+                                       >
+                                         <Plus size={20} strokeWidth={2.5} className={`transition-transform duration-200 ease-out ${isAttachmentSheetOpen ? "rotate-45" : ""}`} />
+                                       </button>
+
+                                       {/* Web Search Mode Toggle */}
+                                       <button
+                                         type="button"
+                                         onClick={() => setWebSearchEnabled(!webSearchEnabled)}
+                                         aria-pressed={webSearchEnabled}
+                                         title={`Web Search: ${webSearchEnabled ? "ON" : "OFF"}`}
+                                         className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-all shrink-0 cursor-pointer select-none active:scale-95 relative ${
+                                           webSearchEnabled
+                                             ? "bg-zinc-200 text-zinc-950"
+                                             : "bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-zinc-200"
+                                         }`}
+                                       >
+                                         <Globe size={16} strokeWidth={2.2} className="shrink-0" />
+                                         <span
+                                           className={`absolute bottom-0.5 right-0.5 w-2 h-2 rounded-full border border-zinc-950 ${
+                                             webSearchEnabled ? "bg-emerald-400" : "bg-zinc-600"
+                                           }`}
+                                         />
+                                       </button>
+
+                                       {/* Thinking level button (Brain icon + FULL label) */}
+                                       <button
+                                           type="button"
+                                           onClick={() => {
+                                             setIsThinkingMenuOpen(!isThinkingMenuOpen);
+                                             setIsAttachmentSheetOpen(false);
+                                             setIsChatModeSheetOpen(false);
+                                           }}
+                                           className={`h-9 sm:h-10 px-2.5 rounded-full flex items-center gap-1.5 text-xs font-medium font-sans border transition-all shrink-0 cursor-pointer active:scale-95 animate-in fade-in zoom-in-95 duration-200 ${
+                                             isThinkingMenuOpen
+                                               ? "text-white bg-zinc-700 border-zinc-500 shadow-sm"
+                                               : "text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border-zinc-700"
+                                           }`}
+                                           title={`Thinking Level for ${currentModeKey}: ${currentThinkingLevel.toUpperCase()} (Low, Medium, High)`}
+                                         >
+                                           <Brain size={16} className="text-zinc-300 shrink-0" />
+                                           <span className="capitalize font-semibold text-[11px] sm:text-xs">
+                                             {currentThinkingLevel}
+                                           </span>
+                                         </button>
+                                     </div>
+
+                                     {/* Right group */}
+                                     <div className="flex items-center gap-1.5 shrink-0">
+                                       {/* Mic Button */}
                                        <motion.button
                                          key="mic-btn"
                                          initial={{ scale: 0.8, opacity: 0 }}
@@ -5812,15 +5920,31 @@ export default function App() {
                                          <Mic size={20} strokeWidth={2} />
                                        </motion.button>
 
-                                       {/* Dynamic Second Button: Send Button during typing, Live Mode when input is empty */}
+                                       {/* Live vs Send Swap with swap transition */}
                                        <AnimatePresence mode="wait">
-                                         {(inputText.trim() !== "" || attachmentItems.length > 0 || !!attachedFile) ? (
+                                         {isPending ? (
+                                           <motion.button
+                                             key="stop-btn"
+                                             initial={{ scale: 0.8, opacity: 0 }}
+                                             animate={{ scale: 1, opacity: 1 }}
+                                             exit={{ scale: 0.8, opacity: 0 }}
+                                             transition={{ duration: 0.15, ease: "easeOut" }}
+                                             whileHover={{ scale: 1.05 }}
+                                             whileTap={{ scale: 0.94 }}
+                                             onClick={() => stopActiveRequest()}
+                                             className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 text-zinc-950 hover:bg-white flex items-center justify-center cursor-pointer will-change-transform shadow-sm"
+                                             title="Stop"
+                                             aria-label="Stop generating"
+                                           >
+                                             <Square size={14} className="fill-zinc-950 text-zinc-950" />
+                                           </motion.button>
+                                         ) : (inputText.trim() !== "" || attachmentItems.length > 0 || ! !attachedFile) ? (
                                            <motion.button
                                              key="send-btn"
                                              initial={{ scale: 0.8, opacity: 0 }}
                                              animate={{ scale: 1, opacity: 1 }}
                                              exit={{ scale: 0.8, opacity: 0 }}
-                                             transition={{ type: "spring", stiffness: 400, damping: 25 }}
+                                             transition={{ duration: 0.15, ease: "easeOut" }}
                                              whileHover={{ scale: 1.05 }}
                                              whileTap={{ scale: 0.94 }}
                                              onClick={() => handleSendMessage()}
@@ -5835,7 +5959,7 @@ export default function App() {
                                              initial={{ scale: 0.8, opacity: 0 }}
                                              animate={{ scale: 1, opacity: 1 }}
                                              exit={{ scale: 0.8, opacity: 0 }}
-                                             transition={{ type: "spring", stiffness: 400, damping: 25 }}
+                                             transition={{ duration: 0.15, ease: "easeOut" }}
                                              whileHover={{ scale: 1.05 }}
                                              whileTap={{ scale: 0.94 }}
                                              onClick={() => {
@@ -5851,9 +5975,26 @@ export default function App() {
                                          )}
                                        </AnimatePresence>
                                      </div>
-                                   </React.Fragment>
-                                 )}
-                               </div>
+                                   </div>
+                                 </div>
+                               )}
+
+                               {isDraggingFile && (
+                                 <div className="absolute inset-0 z-50 rounded-2xl border-2 border-dashed border-zinc-400 pointer-events-none" />
+                               )}
+
+                               <input type="file" ref={fileInputRef} className="hidden" onChange={handleFileUpload} accept="*/*" />
+                               <input type="file" ref={imageInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" />
+                               <input type="file" ref={docInputRef} className="hidden" onChange={handleFileUpload} accept="application/pdf,.doc,.docx,.txt,.csv,.json" />
+                               <input type="file" ref={cameraInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" capture="environment" />
+
+                               <AttachmentSheet
+                                 isAttachmentSheetOpen={isAttachmentSheetOpen}
+                                 setIsAttachmentSheetOpen={setIsAttachmentSheetOpen}
+                                 cameraInputRef={cameraInputRef as React.RefObject<HTMLInputElement>}
+                                 imageInputRef={imageInputRef as React.RefObject<HTMLInputElement>}
+                                 docInputRef={docInputRef as React.RefObject<HTMLInputElement>}
+                               />
                              </motion.div>
                            </div>
                          </div>
@@ -5905,6 +6046,7 @@ export default function App() {
                               {menuSubpage === "api" ? t("apiKeyConfig") : 
                                menuSubpage === "personalization" ? t("personalizationTitle") : 
                                menuSubpage === "memories" ? (memoriesSubView === "main" ? t("memoryTitle") : "SAVED MEMORIES") : 
+                               menuSubpage === "behavior-rules" ? "BEHAVIOR RULES" :
                                menuSubpage === "scheduled-tasks" ? "SCHEDULED TASKS" :
                                menuSubpage === "about" ? t("aboutTitle") : 
                                menuSubpage === "connectivity" ? t("connectivityTitle") : 
@@ -5994,14 +6136,10 @@ export default function App() {
                                   const activeKey = (geminiKey || "").trim();
                                   geminiKeyRef.current = activeKey;
 
-                                  // 1. Immediately cache in user-scoped localStorage
+                                  // 1. Clean up legacy / user-scoped keys in localStorage (do NOT save plaintext activeKey here)
                                   try {
                                     const uid = auth?.currentUser?.uid || 'guest';
-                                    if (activeKey) {
-                                      localStorage.setItem(`jarvis_gemini_key_${uid}`, activeKey);
-                                    } else {
-                                      localStorage.removeItem(`jarvis_gemini_key_${uid}`);
-                                    }
+                                    localStorage.removeItem(`jarvis_gemini_key_${uid}`);
                                     localStorage.removeItem("jarvis_gemini_key");
                                   } catch (_) {}
                                   
@@ -6014,28 +6152,39 @@ export default function App() {
                                         ]).catch(() => "")
                                       : "";
                                     
-                                    if (idToken) {
-                                      const controller = new AbortController();
-                                      const timeoutId = setTimeout(() => controller.abort(), 6000);
-                                      try {
-                                        const res = await fetch("/api/user-secret/gemini-key", {
-                                          method: "POST",
-                                          headers: {
-                                            "Content-Type": "application/json",
-                                            "Authorization": `Bearer ${idToken}`
-                                          },
-                                          body: JSON.stringify({ geminiKey: activeKey }),
-                                          signal: controller.signal
-                                        });
-                                        if (res.ok) {
-                                          setHasServerSavedKey(!!activeKey);
-                                        }
-                                      } finally {
-                                        clearTimeout(timeoutId);
-                                      }
+                                    if (!idToken) {
+                                      throw new Error("Missing authentication token. Please log in again.");
                                     }
-                                  } catch (secErr) {
+                                    
+                                    const controller = new AbortController();
+                                    const timeoutId = setTimeout(() => controller.abort(), 6000);
+                                    try {
+                                      const res = await fetch("/api/user-secret/gemini-key", {
+                                        method: "POST",
+                                        headers: {
+                                          "Content-Type": "application/json",
+                                          "Authorization": `Bearer ${idToken}`
+                                        },
+                                        body: JSON.stringify({ geminiKey: activeKey }),
+                                        signal: controller.signal
+                                      });
+                                      if (!res.ok) {
+                                        const errJson = await res.json().catch(() => ({}));
+                                        throw new Error(errJson.message || `Server error: ${res.status}`);
+                                      }
+                                      const data = await res.json().catch(() => ({}));
+                                      if (data.success !== true) {
+                                        throw new Error(data.message || "Server save failed.");
+                                      }
+                                      setHasServerSavedKey(!!activeKey);
+                                    } finally {
+                                      clearTimeout(timeoutId);
+                                    }
+                                  } catch (secErr: any) {
                                     console.warn("Failed to encrypt and save key to server:", secErr);
+                                    setApiKeySaveStatus("idle");
+                                    showToast(`Error: ${secErr.message || "Failed to save API key securely."}`);
+                                    return; // STOP! Do not navigate away or show success state.
                                   }
 
                                   // 3. Sync to Cloud Firestore profile without plaintext keys
@@ -6047,21 +6196,16 @@ export default function App() {
                                       }),
                                       new Promise((_, reject) => setTimeout(() => reject(new Error("Cloud sync timeout")), 4000))
                                     ]);
-                                    setApiKeySaveStatus("saved");
-                                    showToast(activeKey ? "✓ API Key encrypted & saved securely!" : "✓ API Key cleared");
-                                    setTimeout(() => {
-                                      setApiKeySaveStatus("idle");
-                                      navigateMenu("index");
-                                    }, 400);
                                   } catch (err: any) {
                                     console.warn("Firebase API Key update notice:", err);
-                                    setApiKeySaveStatus("saved");
-                                    showToast(activeKey ? "✓ API Key saved securely!" : "✓ API Key cleared");
-                                    setTimeout(() => {
-                                      setApiKeySaveStatus("idle");
-                                      navigateMenu("index");
-                                    }, 400);
                                   }
+
+                                  setApiKeySaveStatus("saved");
+                                  showToast(activeKey ? "✓ API Key encrypted & saved securely!" : "✓ API Key cleared");
+                                  setTimeout(() => {
+                                    setApiKeySaveStatus("idle");
+                                    navigateMenu("index");
+                                  }, 400);
                                 }}
                                 className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer outline-none shadow-sm ${
                                   apiKeySaveStatus === "saved" 
@@ -6345,6 +6489,7 @@ export default function App() {
                                     {[
                                       { id: "personalization", label: t("personalizationLabel"), sub: "Adjust voice parameters and interaction accent", icon: Sliders, action: () => navigateMenu("personalization") },
                                       { id: "memories", label: t("memoryLabel"), sub: "Inject core memories, toggle persistence and facts", icon: Brain, action: () => navigateMenu("memories") },
+                                      { id: "behavior-rules", label: "Behavior Rules", sub: "View, add and remove the rules JARVIS follows in every chat", icon: ShieldCheck, action: () => navigateMenu("behavior-rules") },
                                       { id: "scheduled-tasks", label: "Scheduled Tasks", sub: "View and manage upcoming reminders, study times, and tasks", icon: CalendarClock, action: () => navigateMenu("scheduled-tasks") },
                                       { id: "connectivity", label: t("connectivityLabel"), sub: "Manage Google Drive, GitHub, Notion, webhooks and tools", icon: Plug, action: () => navigateMenu("connectivity") },
                                     ].map((item, idx) => {
@@ -6383,7 +6528,7 @@ export default function App() {
                                       { id: "button-color", label: t("buttonColorLabel"), sub: "Choose system accent, active triggers", icon: Sparkles, action: () => navigateMenu("button-color") },
                                       { id: "general", label: t("generalLabel"), sub: "Adjust general user profile, basic preferences and interface modes", icon: Settings, action: () => navigateMenu("general") },
                                       { id: "voice", label: t("voiceLabel"), sub: "Configure active text-to-speech engine, pitch, and speech rates", icon: Volume2, action: () => navigateMenu("voice") },
-                                      { id: "api", label: t("jarvisHeartLabel"), sub: "Secure Gemini API key pool & runtime parameters", icon: Lock, action: () => navigateMenu("api") },
+                                      { id: "api", label: t("jarvisHeartLabel"), sub: "Secure Gemini API key, runtime parameters", icon: Lock, action: () => navigateMenu("api") },
                                       { id: "storage", label: t("storageLabel"), sub: "Manage active file backups and view database storage quota", icon: HardDrive, action: () => navigateMenu("storage") },
                                       { id: "about", label: t("aboutLabel"), sub: "Technical specifications, version logs and credits", icon: Info, action: () => navigateMenu("about") },
                                       ...(isMasterAdmin ? [
@@ -6491,11 +6636,7 @@ export default function App() {
                   setKeyTestResult(null);
                   try {
                     const uid = auth?.currentUser?.uid || 'guest';
-                    if (val.trim()) {
-                      localStorage.setItem(`jarvis_gemini_key_${uid}`, val.trim());
-                    } else {
-                      localStorage.removeItem(`jarvis_gemini_key_${uid}`);
-                    }
+                    localStorage.removeItem(`jarvis_gemini_key_${uid}`);
                     localStorage.removeItem("jarvis_gemini_key");
                   } catch (_) {}
                 }}
@@ -6732,6 +6873,7 @@ export default function App() {
                                     <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">Preferred Call Sign / Nickname</label>
                                     <input
                                       type="text"
+                                      maxLength={40}
                                       value={nicknameMemory}
                                       onChange={(e) => {
                                         const val = e.target.value;
@@ -6751,6 +6893,7 @@ export default function App() {
                                     <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">My Profession / Role</label>
                                     <input
                                       type="text"
+                                      maxLength={80}
                                       value={occupationMemory}
                                       onChange={(e) => {
                                         const val = e.target.value;
@@ -6769,6 +6912,7 @@ export default function App() {
                                   <div className="space-y-1.5">
                                     <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">User Context (About Me)</label>
                                     <textarea
+                                      maxLength={1000}
                                       value={moreAboutUser}
                                       onChange={(e) => {
                                         const val = e.target.value;
@@ -6810,7 +6954,7 @@ export default function App() {
                                         </span>
                                       </div>
                                       <span className="text-[11px] font-mono text-zinc-400 mt-0.5">
-                                        Neural conversational cadence & behavioral persona (25% Base)
+                                        How JARVIS sounds and responds
                                       </span>
                                     </div>
                                   </div>
@@ -6877,13 +7021,14 @@ export default function App() {
                                   </div>
                                   <div className="flex flex-col">
                                     <span className="text-xs font-black font-mono tracking-wider text-zinc-100 uppercase">System Instructions</span>
-                                    <span className="text-[11px] font-mono text-zinc-400 mt-0.5">Critical Override (75% Dominance)</span>
+                                    <span className="text-[11px] font-mono text-zinc-400 mt-0.5">Personal Style & Preferences</span>
                                   </div>
                                 </div>
                                 <div className="text-[10px] text-zinc-400 font-mono italic px-1">
-                                  Define specific rules, language styles (e.g. "always speak in Bengali Tui"), or exact behaviors. Jarvis will prioritize these rules above all else.
+                                  Define preferred tone, language, formatting, or persona styles for Jarvis to follow.
                                 </div>
                                 <textarea
+                                  maxLength={2000}
                                   value={customInstructions}
                                   onChange={(e) => {
                                     const val = e.target.value;
@@ -7521,33 +7666,6 @@ export default function App() {
                               </div>
 
                               {/* Section Title */}
-                              <div className="text-[10px] uppercase tracking-widest text-zinc-500 font-mono font-bold px-1 mt-2">
-                                Automatic Operations & Toggles
-                              </div>
-
-                              <div className="rounded-2xl border border-zinc-800 bg-[#18191c] overflow-hidden divide-y divide-zinc-800">
-                                {/* Web Search Card & Description */}
-                                <div className="p-4 sm:p-5 hover:bg-zinc-800/40 transition-all group flex flex-col gap-1 cursor-pointer" onClick={() => setWebSearchEnabled(!webSearchEnabled)}>
-                                  <div className="flex justify-between items-center">
-                                    <span className="text-xs font-bold text-zinc-100 font-mono uppercase tracking-wide group-hover:text-white">{t("webSearchLabel")}</span>
-                                    <button
-                                      type="button"
-                                      className={`relative shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                                        webSearchEnabled ? "bg-zinc-200" : "bg-zinc-800 border border-zinc-700"
-                                      }`}
-                                    >
-                                      <motion.div 
-                                        animate={{ x: webSearchEnabled ? 20 : 0 }}
-                                        transition={{ type: "spring", stiffness: 500, damping: 30 }}
-                                        className={`w-5 h-5 rounded-full shadow-md ${webSearchEnabled ? "bg-zinc-950" : "bg-zinc-400"}`} 
-                                      />
-                                    </button>
-                                  </div>
-                                  <p className="text-[11px] text-zinc-400 leading-normal pr-12">
-                                    {t("searchWebDesc")}
-                                  </p>
-                                </div>
-                              </div>
                             </div>
                           </motion.div>
                         )}
@@ -8021,6 +8139,129 @@ export default function App() {
                           </motion.div>
                         )}
 
+                        {/* SUB-PAGE: BEHAVIOR RULES VIEW */}
+                        {menuSubpage === "behavior-rules" && (
+                          <motion.div
+                            key="behavior-rules"
+                            className="flex-1 flex flex-col overflow-hidden transform-gpu h-full text-zinc-200"
+                            variants={pageVariants}
+                            custom={pageDirection}
+                            initial="hidden"
+                            animate="visible"
+                            exit="exit"
+                          >
+                            <div className="flex-1 flex flex-col py-4 overflow-hidden relative font-sans text-zinc-200">
+                              {/* Short helper text */}
+                              <p className="text-[11px] leading-relaxed text-zinc-400 mb-4 select-none px-0.5">
+                                These are the tone, language and format preferences JARVIS follows in every chat. They can never override safety, privacy, identity or tool rules. Rules apply to new chats immediately; in Live voice they apply from your next Live session.
+                              </p>
+
+                              {/* Add-rule row */}
+                              <div className="mb-3 flex flex-col gap-1 select-none">
+                                <div className="flex items-center gap-2 bg-[#18191c] p-1.5 rounded-xl border border-zinc-800 shadow-sm">
+                                  <input
+                                    type="text"
+                                    placeholder="Add a rule, e.g. Reply briefly"
+                                    maxLength={500}
+                                    value={newBehaviorRuleInputText}
+                                    onChange={(e) => setNewBehaviorRuleInputText(e.target.value)}
+                                    className="flex-1 px-3 py-2 bg-transparent text-xs font-sans outline-none text-zinc-100 placeholder:text-zinc-500 min-w-0"
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        handleManualAddBehaviorRule();
+                                      }
+                                    }}
+                                  />
+                                  <span className="text-[10px] font-mono text-zinc-500 shrink-0 px-1 select-none">
+                                    {newBehaviorRuleInputText.length}/500
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={newBehaviorRuleInputText.trim().length < 3 || newBehaviorRuleInputText.trim().length > 500}
+                                    onClick={handleManualAddBehaviorRule}
+                                    className="px-4 py-2 text-[10px] font-black font-mono tracking-widest uppercase rounded-lg transition-all shrink-0 cursor-pointer bg-zinc-800 border border-zinc-700 text-zinc-200 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-zinc-800"
+                                  >
+                                    Add
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Amber notice if rules > 20 */}
+                              {jarvisBehaviorRules.length > 20 && (
+                                <div className="mb-3 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400/90 text-[11px] leading-relaxed select-none">
+                                  Only your 20 newest rules are used in chats. Delete older ones to keep them active.
+                                </div>
+                              )}
+
+                              {/* Rule list */}
+                              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 scrollbar-none">
+                                {jarvisBehaviorRules.length === 0 ? (
+                                  <div className="p-8 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 select-none mt-2">
+                                    <ShieldCheck size={28} className="text-zinc-500 mx-auto mb-3" />
+                                    <p className="text-[11px] font-mono text-zinc-400 uppercase tracking-wide">
+                                      No saved behavior rules
+                                    </p>
+                                  </div>
+                                ) : (
+                                  jarvisBehaviorRules.map((ruleItem, idx) => (
+                                    <div
+                                      key={ruleItem.id}
+                                      className="p-3.5 rounded-xl border border-zinc-800 bg-[#18191c] transition-all text-left flex justify-between items-start gap-3 hover:border-zinc-700"
+                                    >
+                                      <div className="flex-1 min-w-0">
+                                        <span className="text-xs leading-relaxed font-sans text-zinc-200 block mb-2 break-words">
+                                          {ruleItem.rule}
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[9px] font-mono">
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800/60 border border-zinc-700/50 text-zinc-400">
+                                            <Calendar size={9.5} className="text-zinc-400 shrink-0" />
+                                            <span>{ruleItem.timestamp || "Active"}</span>
+                                          </span>
+                                          {idx >= 20 && (
+                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-400 uppercase tracking-wider text-[9px]">
+                                              Not used
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setJarvisBehaviorRules((prev) => prev.filter((r) => r.id !== ruleItem.id));
+                                        }}
+                                        className="shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 rounded-lg border border-rose-500/30 text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 transition-all cursor-pointer"
+                                        title="Delete rule"
+                                        aria-label="Delete rule"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+
+                              {/* Bottom Delete All Button */}
+                              {jarvisBehaviorRules.length > 0 && (
+                                <div className="pt-4 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (window.confirm("Delete all saved behavior rules? This cannot be undone.")) {
+                                        setJarvisBehaviorRules([]);
+                                      }
+                                    }}
+                                    className="w-full py-3.5 font-bold font-mono text-[11px] tracking-widest uppercase rounded-full transition-all cursor-pointer flex items-center justify-center gap-2 border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
+                                  >
+                                    <Trash2 size={14} />
+                                    Delete all rules
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </motion.div>
+                        )}
+
                         {/* SUB-PAGE: OPERATOR ADMIN CONSOLE (Exclusive to Master Operator) */}
                         {menuSubpage === "admin-console" && isMasterAdmin && (
                           <motion.div
@@ -8069,30 +8310,25 @@ export default function App() {
                             {isLiveFallbackActive ? "3.1 LIVE" : "3.8 LIVE"}
                           </span>
                         </div>
-                        {/* Top-Right Web Search Toggle Button */}
-                        <button
-                          id="live-mode-search-toggle-btn"
-                          onClick={() => {
-                            if (toggleLiveWebSearch) {
-                              toggleLiveWebSearch();
-                            }
-                          }}
-                          className={`px-3 py-1.5 rounded-xl border text-[10px] sm:text-[11px] font-mono font-medium tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-sm backdrop-blur-md select-none ${
-                            isLiveSearchEnabled
-                              ? "bg-zinc-800 border-zinc-600 text-zinc-100"
-                              : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-                          }`}
-                          title={isLiveSearchEnabled ? "Disable Web Search" : "Enable Web Search"}
-                        >
-                          <Globe className="w-3.5 h-3.5" />
-                          <span className="font-sans font-bold text-[11px]">WEB</span>
-                          <span className="text-[8px] uppercase tracking-widest font-semibold">
-                            {isLiveSearchEnabled ? "ON" : "OFF"}
-                          </span>
-                          <span className={`w-1.5 h-1.5 rounded-full ${
-                            isLiveSearchEnabled ? "bg-emerald-400 animate-pulse" : "bg-zinc-500"
-                          }`} />
-                        </button>
+                        {/* Top-Right Real-time Web Search Sources Badge (Active ONLY when real search was executed) */}
+                        {liveSearchSources && liveSearchSources.length > 0 && (
+                          <button
+                            id="live-mode-sources-indicator-btn"
+                            type="button"
+                            onClick={() => {
+                              handleOpenSourcesDrawer(
+                                liveSearchSources,
+                                undefined,
+                                new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                              );
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border text-[10px] sm:text-[11px] font-mono font-medium tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-sm backdrop-blur-md select-none bg-zinc-800 border-zinc-700 text-zinc-300 hover:text-white"
+                            title="View web search sources"
+                          >
+                            <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                            <span className="font-sans font-bold text-[11px]">{liveSearchSources.length} SOURCES</span>
+                          </button>
+                        )}
                         {/* Top-Right CC Toggle Button */}
                         <button
                           id="live-mode-cc-toggle-btn"

@@ -18,7 +18,7 @@ import {
   Radio
 } from "lucide-react";
 import { slideHorizontalVariants } from "../../lib/motion";
-import { ChatMessageContent, parseMessageAndSources } from "./ChatMessageContent";
+import { ChatMessageContent } from "./ChatMessageContent";
 import { InlineWorkspaceCard } from "../InlineWorkspaceCard";
 import { formatModelName } from "../../utils/modelHelpers";
 import { ExtractedSource } from "../../types";
@@ -78,9 +78,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     if (Array.isArray(m.sources) && m.sources.length > 0) {
       return m.sources;
     }
-    const parsed = parseMessageAndSources(m.text || "");
-    return parsed.sources;
-  }, [m.sources, m.text]);
+    return [];
+  }, [m.sources]);
   return (
     <motion.div
       key={m.id}
@@ -216,6 +215,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
               latestPdfUrl={lastPdfUrl}
               isTypingActive={isCurrentlyTyping}
               onTypingComplete={() => onCompleteTyping(m.id)}
+              generatedFile={m.generatedFile}
             />
           )}
         </div>
